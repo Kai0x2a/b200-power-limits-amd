@@ -42,6 +42,13 @@ All work is synthetic. One persistent kernel does a schedule of phases and recor
 The trace data (2.1 GB) is not in this repository.
 Before each launch, the GPU is idle for 2 s. If 0x4 is set before the launch starts, the analysis does not use that launch.
 
+## What does this benchmark answer
+
+1. Which limits decrease the SM clock during a burst of heavy work? Is there a fourth limit after 1 s?
+2. How much slower is heavy work that starts after a burst?
+3. How much slower is light work that starts after a burst?
+4. At which power and SM count does each limit start?
+
 ## Experiments
 
 | Script | Experiment |
@@ -53,4 +60,4 @@ Before each launch, the GPU is idle for 2 s. If 0x4 is set before the launch sta
 | `duty_cycle.py` ★ | The cost of the same 10 % duty cycle at four burst lengths. |
 | `probe_overhead.py` ★ | The effect of the clock-probe warp on the results. |
 
-★ These experiments are not in the four questions. The medium-MMA background table in `heavy_after_burst.py` and the 0x4 columns of `limits_single_burst.py` and `thresholds_by_sm_count.py` also give results outside the four questions.
+★ These experiments are not in the four questions above. The medium-MMA background table in `heavy_after_burst.py` and the 0x4 columns of `limits_single_burst.py` and `thresholds_by_sm_count.py` also give results outside the four questions.
