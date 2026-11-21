@@ -28,7 +28,12 @@ This file tells how `lm.cu` makes a burst of heavy work, where the clock probe i
 
 - Warp 1 of each CTA is the clock probe (`ruler` in the code). It does a chain of dependent FFMA, or it sleeps.
 - At intervals of 50 us, it writes globaltimer, `clock64`, and its FFMA count to a ring buffer in global memory.
-- The change in `clock64` divided by the change in globaltimer gives the SM clock. The FFMA count gives the speed of a small latency-bound task.
+- The probe reads two counters at the same time to get the SM clock.
+  It divides the change in `clock64` by the change in globaltimer for the same interval.
+  - `clock64` counts the cycles of this SM. Its rate changes when the SM clock changes.
+  - globaltimer counts nanoseconds for the full GPU. Its rate does not change. It is also the time base for the schedule, the bins, and the NVML samples.
+  - Example: 77,050 cycles in 50,000 ns gives 1541 MHz.
+- The FFMA count gives the speed of a small latency-bound task.
 - The probe is in the same CTA as the MMA warp because of these reasons:
   - It measures the clock of the SM that does the MMA.
   - It does not use an SM of the burst, and it does not use the tensor cores.
