@@ -45,9 +45,9 @@ Before each launch, the GPU is idle for 2 s. If 0x4 is set before the launch sta
 ## What does this benchmark answer
 
 1. Which limits decrease the SM clock during a burst of heavy work?
-2. How much slower is heavy work that starts after a burst?
-3. How much slower is light work that starts after a burst?
-4. At which power and SM count does each limit start?
+2. How much slower is heavy work and light work that starts after a burst?
+3. At which power and SM count does each limit start?
+4. Is the speed at the ridge point farther below its theoretical maximum than the speed at other arithmetic intensities?
 
 ## Experiments
 
