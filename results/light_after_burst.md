@@ -1,5 +1,5 @@
 
-## E3a (W2): light work right after a burst of T ms (n = 148); rate / the same sub-phase after reset
+## Light work right after a burst of T ms (n = 148); rate / the same sub-phase after reset
 
 | light work | T ms | data | 0-20 ms | 20-50 | 50-100 | 100-200 | clock 0-20 ms | clock 20-50 | clock 50-100 | events |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -22,7 +22,7 @@
 
 Copy: only the 0-20 and 20-50 ms windows are memory-bound. Beyond ~50 ms the copy alone counts more than cudaMemcpy (part of the traffic is again cache-served), so its 50-100 and 100-200 ms values are not memory-bound results.
 
-## E3b (L3): light work X for g ms right after A = 500 ms at n = 148; X rate / X rate after reset, and the clock in the gap
+## Light work X for g ms right after A = 500 ms at n = 148; X rate / X rate after reset, and the clock in the gap
 
 | X | g ms | X rate / after reset | gap clock, first 10 ms | gap clock, last 10 ms | events |
 |---|---|---|---|---|---|
@@ -48,9 +48,9 @@ Copy: only the 0-20 and 20-50 ms windows are memory-bound. Beyond ~50 ms the cop
 | idle | 500 | n/a | 1631 [1624, 1631] | 1965 [1963, 1965] | 18 |
 
 med64 / med88 = the heavy MMA loop on 64 / 88 SMs only (medium work). idle has no rate.
-L3 copy rows are not shown: job 24360 used the old copy (2 x 512 MB), which ncu showed is mostly L2-served in runs >= 100 ms, so it is not memory-bound. Use E3a for the copy.
+Copy rows of set l3 are not shown: job 24360 used the old copy (2 x 512 MB), which ncu showed is mostly L2-served in runs >= 100 ms, so it is not memory-bound. Use the first table for the copy.
 
-## E3c (P1): ruler FFMA speed after one burst, urand / zero (dense: all SMs run FFMA in the gap; sparse: 8 tracer SMs)
+## Clock-probe FFMA speed after one burst, urand / zero (dense: all SMs run FFMA in the gap; sparse: 8 tracer SMs)
 
 | n | T ms | gap | 0-1 ms | 1-2 ms | 2-5 ms | 5-10 ms | 10-20 ms | 20-50 ms | 50-100 ms | 100-200 ms | 200-500 ms |
 |---|---|---|---|---|---|---|---|---|---|---|---|

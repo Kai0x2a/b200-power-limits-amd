@@ -1,4 +1,4 @@
-"""E1: the three limiter behaviours on one burst after reset, and the check for a fourth one up to 2.5 s.
+"""The three limiter behaviours on one burst after reset, and the check for a fourth one up to 2.5 s.
 Sets: p1 (one burst, T = 20..500 ms, n = 148 / 112), l1 + wa/w4 (one 500 ms burst, n = 96..148), wa/w4long (2.5 s, n = 148),
 e1s (1.2 s, n = 104..148). Clock = all-SM median (MHz). Zero-data rows are the control: same launch, lower power."""
 import collections
@@ -14,7 +14,7 @@ def per_gpu(rows, key):
 def col(pg, f, fm='%.0f'): return F({g: v[f] for g, v in pg.items()}, fm)
 
 def p1():
-    h2('E1a (P1): one burst of T ms after reset: start dip (first ms), fast plateau (2-10 ms), late clock, t_on, NVML 0x4')
+    h2('One burst of T ms after reset: start dip (first ms), fast plateau (2-10 ms), late clock, t_on, NVML 0x4')
     R = load('p1'); res = per_gpu(R, lambda r: (r['n_req'], int(r['cfg']['T']), r['gap'], r['data']))
     table(['n', 'T ms', 'gap', 'data', 'first ms MHz', 'plateau 2-10 ms', 'late MHz', 't_on ms', 'first 0x4 ms', 'last 0x4 after end ms', 'TFLOPS', 'events'],
           [[*k, col(pg, 'first'), col(pg, 'plat'), col(pg, 'late'), col(pg, 'ton', '%.1f'), col(pg, 'f4on'), col(pg, 'f4off'), col(pg, 'tf'),
@@ -50,9 +50,9 @@ def single(rows, title, wins):
 if __name__ == '__main__':
     p1()
     W = [(0, 0.3), (1, 2), (2, 10), (10, 40), (50, 100), (100, 300), (420, 480)]
-    single(load('l1') + [r for r in load('wa') if r['name'] == 'w4'], 'E1b (L1, W4): one 500 ms burst after reset vs n; clock (MHz) by window (ms after start)', W)
-    single([r for r in load('wa') if r['name'] == 'w4long'], 'E1c (W4long): one 2.5 s burst at n = 148',
+    single(load('l1') + [r for r in load('wa') if r['name'] == 'w4'], 'One 500 ms burst after reset vs n; clock (MHz) by window (ms after start)', W)
+    single([r for r in load('wa') if r['name'] == 'w4long'], 'One 2.5 s burst at n = 148',
            W + [(900, 1000), (1400, 1500), (1900, 2000), (2400, 2500)])
     E = load('e1s')
-    if E: single(E, 'E1d (e1s): one 1.2 s burst after reset vs n', W + [(600, 700), (900, 1000), (1100, 1200)])
+    if E: single(E, 'One 1.2 s burst after reset vs n', W + [(600, 700), (900, 1000), (1100, 1200)])
     print('\nZero-data rows: same launch at lower power. A clock change in urand rows that zero rows do not show is a power limit, not a clock artifact.')

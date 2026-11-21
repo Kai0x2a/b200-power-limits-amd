@@ -1,5 +1,5 @@
 
-## E4a (W1): measured burst power per n, 20 ms bursts (fast limiter only)
+## Measured burst power per n, 20 ms bursts (fast limiter only)
 
 P_idle per GPU (W): {'1B': 200.2, '52': 205.5}
 
@@ -16,9 +16,9 @@ P_idle per GPU (W): {'1B': 200.2, '52': 205.5}
 | 136 | 1278 [1255, 1302] | 537 [520, 554] | 1580 [1560, 1600] | 0.902 [0.897, 0.907] | 0.996 [0.992, 0.999] | 0.984 [0.983, 0.985] | 2/6 |
 | 148 | 1310 [1304, 1315] | 586 [578, 594] | 1557 [1545, 1568] | 0.893 [0.892, 0.894] | 0.971 [0.965, 0.978] | 0.964 [0.959, 0.969] | 2/6 |
 
-## E4b: which limiter acts at each n (one 500 ms burst after reset, L1 + W4; burst power from E4a where n matches)
+## Which limiter acts at each n (one 500 ms burst after reset; burst power from the 20 ms bursts above)
 
-| n | burst W urand (E4a) | fast plateau: 2-10 ms urand/zero | sustained: 1st step ms | sustained: 420-480 ms urand/zero | first 0x4 ms | events |
+| n | burst W urand (20 ms bursts) | fast plateau: 2-10 ms urand/zero | sustained: 1st step ms | sustained: 420-480 ms urand/zero | first 0x4 ms | events |
 |---|---|---|---|---|---|---|
 | 96 | 933 [918, 947] | 1.000 [1.000, 1.003] | 61.3 [56.1, 174.2] | 0.996 [0.996, 1.000] | 517 [513, 522] | 18 |
 | 100 | 1022 [1012, 1032] | 1.000 [1.000, 1.000] | 61.2 [60.5, 61.9] | 0.959 [0.956, 0.962] | 236 [222, 251] | 6 |
@@ -33,4 +33,4 @@ P_idle per GPU (W): {'1B': 200.2, '52': 205.5}
 | 136 | 1278 [1255, 1302] | 0.987 [0.974, 0.989] | 38.4 [38.2, 42.2] | 0.846 [0.846, 0.847] | 152 [148, 162] | 18 |
 | 148 | 1310 [1304, 1315] | 0.954 [0.932, 0.956] | 40.4 [37.0, 40.5] | 0.813 [0.808, 0.817] | 148 [130, 167] | 18 |
 
-1st step = first t >= 10 ms where the 2 ms-smoothed clock is >= 20 MHz below its 10-40 ms level for 10 ms (e1_limits.steps).
+1st step = first t >= 10 ms where the 2 ms-smoothed clock is >= 20 MHz below its 10-40 ms level for 10 ms (limits_single_burst.steps).

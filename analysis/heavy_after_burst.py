@@ -1,4 +1,4 @@
-"""E2: heavy work that follows a burst. Test burst B (all 148 SMs) after burst A and a gap; speed = MMA batches per ms of B,
+"""Heavy work that follows a burst. Test burst B (all 148 SMs) after burst A and a gap; speed = MMA batches per ms of B,
 divided by the same B after a 2 s reset on the same GPU.
 Sets: p2 (A = 100 / 500 ms, idle gap 20..1000 ms, B = 20 ms), wb/w3a (A = 500 ms, idle gap 1..50 ms, B = 10 ms),
 l3 (A = 500 ms, gap filled with light work X, B = 20 ms), wb/w3b (10 ms all-SM steps on a medium-MMA background)."""
@@ -14,7 +14,7 @@ def ref_speed(rows):
 def bwin(x, y): return lambda r: wmed(r, r['ph_start_ms'][heavy(r)[-1]] + x, r['ph_start_ms'][heavy(r)[-1]] + y)
 
 def p2():
-    h2('E2a (P2): B = 20 ms after A and an idle gap g; B speed / rested B')
+    h2('B = 20 ms after A and an idle gap g; B speed / rested B')
     R = load('p2'); ref = ref_speed([r for r in R if r['name'] == 'p2ref']); body = []
     for k in sorted({(int(r['cfg']['A']), int(r['cfg']['g']), r['data']) for r in R if r['name'] == 'p2'}):
         X = [r for r in R if r['name'] == 'p2' and (int(r['cfg']['A']), int(r['cfg']['g']), r['data']) == k]
@@ -26,7 +26,7 @@ def p2():
     table(['A ms', 'g ms', 'data', 'B speed / rested', 'B first 2 ms / rested', 'gap clock, last 2 ms', 'B clock 0-2 ms', 'B clock 2-20 ms', 'events'], body)
 
 def w3a():
-    h2('E2b (W3a): B = 10 ms after A = 500 ms and a short idle gap g; B speed / rested B')
+    h2('B = 10 ms after A = 500 ms and a short idle gap g; B speed / rested B')
     R = [r for r in load('wb') if r['name'] in ('w3a', 'w3aref')]; ref = ref_speed([r for r in R if r['name'] == 'w3aref']); body = []
     for g in (1, 2, 5, 10, 20, 50):
         for d in ('urand', 'zero'):
@@ -39,7 +39,7 @@ def w3a():
     table(['g ms', 'data', 'B speed / rested', 'B first 2 ms / rested', 'gap clock, last 0.5 ms', 'B clock 0-0.3', '0.3-1', '1-2', '2-10', 'events'], body)
 
 def l3():
-    h2('E2c (L3): B = 20 ms after A = 500 ms and a gap g filled with light work X; B speed / rested B')
+    h2('B = 20 ms after A = 500 ms and a gap g filled with light work X; B speed / rested B')
     R = load('l3'); ref = ref_speed([r for r in R if r['name'] == 'l3ref'])
     print('X alone = X for 200 ms after reset, then B (does X alone slow B?). copy = the old copy (2 x 512 MB, partly L2-served, not memory-bound).\n')
     body = []
@@ -52,7 +52,7 @@ def l3():
     table(['X in gap', 'g ms', 'B speed / rested', 'B first 2 ms / rested', 'events'], body)
 
 def w3b():
-    h2('E2d (W3b): 10 ms all-SM steps on a medium-MMA background on mk SMs (5 steps, 90 ms apart, from 300 ms on)')
+    h2('10 ms all-SM steps on a medium-MMA background on mk SMs (5 steps, 90 ms apart, from 300 ms on)')
     print('mk = 0: the same steps with idle between them. Step speed = MMA batches per ms in the step, urand / zero.\n')
     R = [r for r in load('wb') if r['name'] == 'w3b']; body = []
     def agg(fn): return lambda r: float(np.nanmedian([fn(r, i) for i in heavy(r)])) if heavy(r) else None

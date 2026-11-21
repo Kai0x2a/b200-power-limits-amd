@@ -36,7 +36,7 @@ All work is synthetic. One persistent kernel does a schedule of phases and recor
 4. Do the analysis:
 
    ```
-   cd analysis && LM_DATA=/scratch/$USER/b200pl JOB_L1=<job id> python e1_limits.py
+   cd analysis && LM_DATA=/scratch/$USER/b200pl JOB_L1=<job id> python limits_single_burst.py
    ```
 
 The trace data (2.1 GB) is not in this repository.
@@ -46,17 +46,17 @@ Before each launch, the GPU is idle for 2 s. If 0x4 is set before the launch sta
 
 | Script | Experiment |
 |---|---|
-| `e1_limits.py` | The three limits on one burst (start dip, fast plateau, sustained steps), and a check for a fourth limit up to 2.5 s. |
-| `e2_heavy_after.py` | The speed of heavy work after a burst, as a function of the gap and the work in the gap. |
-| `e3_light_after.py` | The speed of light work (FFMA, DRAM-bound copy) after a burst. |
-| `e4_thresholds.py` | The burst power for each SM count, and the limits that act at each SM count. |
-| `x1_duty_cycle.py` ★ | The cost of the same 10 % duty cycle at four burst lengths. |
-| `x2_ruler_check.py` ★ | The effect of the clock-recorder warp on the results. |
+| `limits_single_burst.py` | The three limits on one burst (start dip, fast plateau, sustained steps), and a check for a fourth limit up to 2.5 s. |
+| `heavy_after_burst.py` | The speed of heavy work after a burst, as a function of the gap and the work in the gap. |
+| `light_after_burst.py` | The speed of light work (FFMA, DRAM-bound copy) after a burst. |
+| `thresholds_by_sm_count.py` | The burst power for each SM count, and the limits that act at each SM count. |
+| `duty_cycle.py` ★ | The cost of the same 10 % duty cycle at four burst lengths. |
+| `probe_overhead.py` ★ | The effect of the clock-probe warp on the results. |
 
-★ These experiments are not in the four questions. `e2_heavy_after.py` (E2d) and the 0x4 columns of `e1` and `e4` also give results outside the four questions.
+★ These experiments are not in the four questions. The medium-MMA background table in `heavy_after_burst.py` and the 0x4 columns of `limits_single_burst.py` and `thresholds_by_sm_count.py` also give results outside the four questions.
 
 ## Data notes
 
 - The P1-P3 data came from a different build of `lm.cu` with 128 threads and no light-work warps.
 - The L3 copy (job 24360) used 2 x 512 MB buffers. L2 supplied most of its data, thus it is not a DRAM-bound result. The analysis does not use it as light work.
-- The 8 GB copy is DRAM-bound only in its first 50 ms. E3a uses only the copy values for 0-20 ms and 20-50 ms.
+- The 8 GB copy is DRAM-bound only in its first 50 ms. `light_after_burst.py` uses only the copy values for 0-20 ms and 20-50 ms.

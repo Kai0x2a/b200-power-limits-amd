@@ -1,13 +1,13 @@
-"""E3: light work that follows a burst. Light work = FFMA (4 independent chains per lane, warps 2-7 of every SM) or an HBM copy
+"""Light work that follows a burst. Light work = FFMA (4 independent chains per lane, warps 2-7 of every SM) or an HBM copy
 (DRAM-bound, 2 x 8 GB). Rate = work units per ms, divided by the same work after a 2 s reset on the same GPU.
 Sets: wb/w2 (light work right after a burst of T = 10 / 20 / 30 / 500 ms, four sub-phases 0-20, 20-50, 50-100, 100-200 ms),
-l3 (A = 500 ms, then light work X for g ms), p1 (ruler FFMA speed after one burst, urand / zero)."""
+l3 (A = 500 ms, then light work X for g ms), p1 (clock-probe FFMA speed after one burst, urand / zero)."""
 import collections
 import numpy as np
 from lmdata import load, bygpu, wmed, heavy, F, table, h2
 
 def w2():
-    h2('E3a (W2): light work right after a burst of T ms (n = 148); rate / the same sub-phase after reset')
+    h2('Light work right after a burst of T ms (n = 148); rate / the same sub-phase after reset')
     R = load('wb')
     def subs(r): return [(r['ph_light'][i] / (r['ph_end_ms'][i] - r['ph_start_ms'][i]), r['ph_start_ms'][i]) for i, k in enumerate(r['ph_kind']) if k in (2, 3)]
     body = []
@@ -25,14 +25,14 @@ def w2():
           ' (part of the traffic is again cache-served), so its 50-100 and 100-200 ms values are not memory-bound results.')
 
 def l3():
-    h2('E3b (L3): light work X for g ms right after A = 500 ms at n = 148; X rate / X rate after reset, and the clock in the gap')
+    h2('Light work X for g ms right after A = 500 ms at n = 148; X rate / X rate after reset, and the clock in the gap')
     R = load('l3'); FL_B = 64 * 2 * 128 * 256 * 16
     def gap(r):   # the phase just before B
         i = heavy(r)[-1] - 1; a, b = r['ph_start_ms'][i], r['ph_end_ms'][i]; k = r['ph_kind'][i]
         rate = r['ph_light'][i] / (b - a) if k in (2, 3) else (r['ph_batches'][i] * FL_B / (b - a) if k == 4 else np.nan)
         return rate, wmed(r, a, min(b, a + 10)), wmed(r, max(a, b - 10), b)
     body = []
-    for x in ('ffma', 'med64', 'med88', 'idle'):      # L3 copy rows are left out: see the note below
+    for x in ('ffma', 'med64', 'med88', 'idle'):      # copy rows of set l3 are left out: see the note below
         ref = bygpu([r for r in R if r['name'] == 'l3x' and r['cfg']['X'] == x], lambda r: gap(r)[0])
         for g in (20, 50, 100, 200, 500):
             X = [r for r in R if r['name'] == 'l3' and r['cfg']['X'] == x and int(r['cfg']['g']) == g]
@@ -40,11 +40,11 @@ def l3():
                          F(bygpu(X, lambda r: gap(r)[1])), F(bygpu(X, lambda r: gap(r)[2])), len(X)])
     table(['X', 'g ms', 'X rate / after reset', 'gap clock, first 10 ms', 'gap clock, last 10 ms', 'events'], body)
     print('\nmed64 / med88 = the heavy MMA loop on 64 / 88 SMs only (medium work). idle has no rate.')
-    print('L3 copy rows are not shown: job 24360 used the old copy (2 x 512 MB), which ncu showed is mostly L2-served in runs >= 100 ms,'
-          ' so it is not memory-bound. Use E3a for the copy.')
+    print('Copy rows of set l3 are not shown: job 24360 used the old copy (2 x 512 MB), which ncu showed is mostly L2-served in runs >= 100 ms,'
+          ' so it is not memory-bound. Use the first table for the copy.')
 
 def p1_hangover():
-    h2('E3c (P1): ruler FFMA speed after one burst, urand / zero (dense: all SMs run FFMA in the gap; sparse: 8 tracer SMs)')
+    h2('Clock-probe FFMA speed after one burst, urand / zero (dense: all SMs run FFMA in the gap; sparse: 8 tracer SMs)')
     R = [r for r in load('p1') if r['gap'] != 'quiet']
     offs = [(0, 1), (1, 2), (2, 5), (5, 10), (10, 20), (20, 50), (50, 100), (100, 200), (200, 500)]
     by = collections.defaultdict(list)

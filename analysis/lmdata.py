@@ -2,7 +2,7 @@
 
 Data location: LM_DATA = one or more directories (separated by ':') that hold <set>_<job>_r<rank>.jsonl.
 Each jsonl row points to its float32 trace [9 series][2 quantities][nbin]: series 0-7 = the 8 tracer SMs (one per
-clock domain), series 8 = all SMs; quantity 0 = SM clock (MHz, from clock64 / globaltimer), 1 = ruler FFMA per us.
+clock domain), series 8 = all SMs; quantity 0 = SM clock (MHz, from clock64 / globaltimer), 1 = clock-probe ("ruler") FFMA per us.
 If a trace path does not exist, the loader looks for it in $LM_TRACES/<job>/.
 Only rows with reset_ok (no NVML 0x4 before the launch) are kept. Per-GPU values are medians over events;
 tables give median [min, max] over GPUs. No fitted or extrapolated value is used."""

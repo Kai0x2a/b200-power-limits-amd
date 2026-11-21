@@ -1,10 +1,10 @@
-"""X1: same 10 % duty cycle at four burst lengths (1/9, 10/90, 100/900, 500/4500 ms), n = 148. Set p3.
+"""Same 10 % duty cycle at four burst lengths (1/9, 10/90, 100/900, 500/4500 ms), n = 148. Set p3.
 Per burst after the first 1 s: first-ms clock, 2-10 ms clock, last-quarter clock; TFLOPS inside bursts; launch power (energy counter)."""
 import numpy as np
 from lmdata import load, wmed, heavy, FL_B, F, table, h2
 
 if __name__ == '__main__':
-    h2('X1 (P3): 10 % duty cycle, different burst length; per-burst clock (MHz), median over bursts after 1 s')
+    h2('10 % duty cycle, different burst length; per-burst clock (MHz), median over bursts after 1 s')
     R = load('p3'); body = []
     for on in (1, 10, 100, 500):
         for d in ('urand', 'zero'):

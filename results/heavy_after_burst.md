@@ -1,5 +1,5 @@
 
-## E2a (P2): B = 20 ms after A and an idle gap g; B speed / rested B
+## B = 20 ms after A and an idle gap g; B speed / rested B
 
 Zero rows are divided by the rested urand B, so they show the data effect, not a hangover.
 
@@ -21,7 +21,7 @@ Zero rows are divided by the rested urand B, so they show the data effect, not a
 | 500 | 1000 | urand | 1.011 [1.010, 1.012] | 1.004 [1.002, 1.004] | 1965 [1963, 1965] | 1687 [1684, 1713] | 1786 [1751, 1790] | 18 |
 | rested | - | urand | 1 | 1 | 1965 [1963, 1965] | 1677 [1676, 1707] | 1759 [1731, 1769] | 18 |
 
-## E2b (W3a): B = 10 ms after A = 500 ms and a short idle gap g; B speed / rested B
+## B = 10 ms after A = 500 ms and a short idle gap g; B speed / rested B
 
 | g ms | data | B speed / rested | B first 2 ms / rested | gap clock, last 0.5 ms | B clock 0-0.3 | 0.3-1 | 1-2 | 2-10 | events |
 |---|---|---|---|---|---|---|---|---|---|
@@ -34,7 +34,7 @@ Zero rows are divided by the rested urand B, so they show the data effect, not a
 | 50 | urand | 0.946 [0.938, 0.954] | 0.924 [0.922, 0.926] | 1813 [1803, 1823] | 1439 [1435, 1444] | 1539 [1538, 1540] | 1613 [1612, 1613] | 1702 [1698, 1706] | 8 |
 | rested | urand | 1 | 1 | - | 1545 [1534, 1556] | 1662 [1655, 1669] | 1747 [1744, 1750] | 1771 [1750, 1792] | 8 |
 
-## E2c (L3): B = 20 ms after A = 500 ms and a gap g filled with light work X; B speed / rested B
+## B = 20 ms after A = 500 ms and a gap g filled with light work X; B speed / rested B
 
 X alone = X for 200 ms after reset, then B (does X alone slow B?). copy = the old copy (2 x 512 MB, partly L2-served, not memory-bound).
 
@@ -70,7 +70,7 @@ X alone = X for 200 ms after reset, then B (does X alone slow B?). copy = the ol
 | med88 | 500 | 1.011 [1.009, 1.012] | 1.062 [1.046, 1.073] | 18 |
 | med88 alone | 200 | 1.007 [1.006, 1.009] | 1.060 [1.041, 1.072] | 18 |
 
-## E2d (W3b): 10 ms all-SM steps on a medium-MMA background on mk SMs (5 steps, 90 ms apart, from 300 ms on)
+## 10 ms all-SM steps on a medium-MMA background on mk SMs (5 steps, 90 ms apart, from 300 ms on)
 
 mk = 0: the same steps with idle between them. Step speed = MMA batches per ms in the step, urand / zero.
 

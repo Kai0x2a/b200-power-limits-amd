@@ -1,5 +1,5 @@
 
-## X1 (P3): 10 % duty cycle, different burst length; per-burst clock (MHz), median over bursts after 1 s
+## 10 % duty cycle, different burst length; per-burst clock (MHz), median over bursts after 1 s
 
 | on/off ms | data | first ms | 2-10 ms | last quarter | TFLOPS in bursts | launch W (counter) | launches |
 |---|---|---|---|---|---|---|---|

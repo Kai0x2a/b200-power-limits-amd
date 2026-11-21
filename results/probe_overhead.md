@@ -1,5 +1,5 @@
 
-## X2 (rul): ruler on all SMs vs on 8 tracer SMs
+## Clock probe on all SMs vs on 8 tracer SMs
 
 | T ms | sliced | data | metric | hr=all | hr=tracer | tracer - all |
 |---|---|---|---|---|---|---|

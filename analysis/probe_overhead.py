@@ -1,4 +1,4 @@
-"""X2: does the ruler warp change what it measures? hr=all (ruler FFMA on every SM in bursts, as in every other set) vs
+"""Does the clock-probe warp ("ruler" in lm.cu) change what it measures? hr=all (probe FFMA on every SM in bursts, as in every other set) vs
 hr=tracer (only on the 8 tracer SMs). sliced=1 cuts each burst into 10 ms phases (a check that phase edges cost nothing).
 Set rul. Per GPU: median over events; table: median [min, max] over GPUs; delta = tracer - all (relative for TFLOPS)."""
 import collections
@@ -10,7 +10,7 @@ def ev(r):
     return dict(tf=e['tf'], first=e['first'], plat=e['plat'], late=e['late'], ton=e['ton'], post=wmed(r, e['b'], e['b'] + 20), W=r['P_W_counter'])
 
 if __name__ == '__main__':
-    h2('X2 (rul): ruler on all SMs vs on 8 tracer SMs')
+    h2('Clock probe on all SMs vs on 8 tracer SMs')
     g = collections.defaultdict(lambda: collections.defaultdict(list))
     for r in load('rul'):
         hs = [int(x[1:]) for x in r['pat'].split(',') if x.startswith('H')]      # lm merges adjacent H phases: use the pattern
