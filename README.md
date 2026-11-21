@@ -10,6 +10,7 @@ All work is synthetic. One persistent kernel does a schedule of phases and recor
 
 | Path | Contents |
 |---|---|
+| `kernel/README.md` | How the experiments make a burst, where the clock probe is, and how we get the numbers. |
 | `kernel/lm.cu` | The pattern player. Warp 0 issues MMA, warp 1 records the clock, warps 2-7 do light work. |
 | `harness/configs.py` | The config sets. The seeds give the same configs as the jobs in `results/`. |
 | `harness/job.sh`, `harness/run.sh` | The Slurm entry and the per-GPU runner. |

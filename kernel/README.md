@@ -1,0 +1,47 @@
+# Experiment setup
+
+This file tells how `lm.cu` makes a burst of heavy work, where the clock probe is, and how we get the numbers.
+
+## One launch, one schedule
+
+- One trial is one persistent launch of `lm.cu`. The launch has one CTA for each SM: 256 threads and 200 KB of shared memory.
+- A green context gives the launch n SMs (`cuDevSmResourceSplitByCount`). The driver can change n to the nearest SM count that it supports.
+- The config line gives a schedule of phases, for example `pat=G50,H500,G500`: 50 ms gap, 500 ms burst, 500 ms gap.
+- All CTAs start at one globaltimer value t0. Each warp compares globaltimer with the end of its phase, and then goes to the next phase.
+- The host records the error at each phase edge (`ph_edge0_us`, `ph_edge1_us`) in the output.
+
+## Heavy work: the MMA loop
+
+- Warp 0 of each CTA issues the MMA. It fills one A tile and one B tile in shared memory with random data (`urand`) or zero data (`zero`) before t0.
+- In a burst, warp 0 issues batches of 64 bf16 `tcgen05` MMA (M128 N256 K16). The accumulator is in TMEM. Two batch commits are in flight at the same time.
+- The loop uses the same tiles again and again. Thus a burst has no global memory traffic, and the tensor cores supply almost all of the load.
+- Each CTA counts its batches in each phase, and in the first 2 ms of each phase. Batches per ms give the MMA speed.
+- Medium MMA (`M` phases) is the same loop on `mk` SMs only. The host puts these SMs in all 8 clock domains.
+
+## Light work
+
+- Warps 2-7 of each CTA do the light work. `F` phases do FFMA with 4 independent chains for each lane.
+- `C` phases copy between two 8 GB buffers with `ld.global.cg` and `st.global.cs`. ncu shows that the copy is DRAM-bound for its first 50 ms.
+- Each warp counts its work units. Units per ms give the light-work speed.
+
+## The clock probe
+
+- Warp 1 of each CTA is the clock probe (`ruler` in the code). It does a chain of dependent FFMA, or it sleeps.
+- At intervals of 50 us, it writes globaltimer, `clock64`, and its FFMA count to a ring buffer in global memory.
+- The change in `clock64` divided by the change in globaltimer gives the SM clock. The FFMA count gives the speed of a small latency-bound task.
+- The probe is in the same CTA as the MMA warp because of these reasons:
+  - It measures the clock of the SM that does the MMA.
+  - It does not use an SM of the burst, and it does not use the tensor cores.
+  - A probe in a different CTA or kernel must share an SM with the burst or use one of its SMs. That changes the load.
+- In gaps, the config key `gap` sets where the probe runs: `dense` (all SMs), `sparse` (one tracer SM in each clock domain), or `quiet` (no SM).
+- `probe_overhead.py` compares the probe on all SMs with the probe on the 8 tracer SMs only. The MMA speed changes by less than 0.5 %.
+
+## Timing and reports
+
+- Before each launch, the GPU is idle for 2 s (`reset_s`). If NVML shows 0x4 in the last 100 ms of the idle time, the analysis does not use the launch.
+- A host thread reads NVML at 1 ms intervals: clock, power, temperature, and clocks-event reasons. The NVML energy counter gives the mean power of the launch.
+- After the launch, the host puts the ring-buffer data in 0.1 ms bins. For each bin, it keeps the median over the SMs of each clock domain and over all SMs.
+- The host writes one trace file for each launch: `float32 [9 series][2 values][bins]`. The values are the SM clock (MHz) and the probe FFMA rate.
+- The host writes one JSON row for each launch: the config, the phase times, the batch and work counts, the energy-counter power, and the NVML samples.
+- The analysis uses windows in ms after a phase starts. For each GPU, it calculates the median over all launches of one config. Each table cell shows the median over GPUs, with [min, max].
+- Each `urand` launch has a `zero` launch as its control. The analysis divides each speed after a burst by the speed of the same work after 2 s of idle on the same GPU.
