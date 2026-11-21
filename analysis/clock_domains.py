@@ -16,8 +16,11 @@ def cap_doms():
 
 
 if __name__ == '__main__':
-    for JOB in JOBS:
-        L = [json.loads(l) for d in DIRS for f in sorted(glob.glob(f'{d}/dom_{JOB}_r*.jsonl')) for l in open(f)]
+    maps = {}
+    for JOB, F in [(j, f) for j in JOBS for d in DIRS for f in sorted(glob.glob(f'{d}/dom*_{j}_r*.jsonl'))]:
+        L = [json.loads(l) for l in open(F)]
+        e = F[:-6] + '.err'; m = re.search(r'bus=(\S+)', open(e).read()) if os.path.exists(e) else None
+        BUS = m.group(1) if m else 'unknown'
         gmap = next(j['gpc_map'] for j in L if 'gpc_map' in j)
         runs, rows = {}, []
         for j in L:
@@ -28,14 +31,19 @@ if __name__ == '__main__':
             rest = [v for k, v in clk.items() if k not in dom]
             rows.append([sm, len(dom), f'{clk[sm]:.0f}', f'{st.median(clk[k] for k in dom if k != sm):.0f}', f'{st.median(rest):.0f}', f'{j["P_W"]:.0f}'])
         doms = sorted({tuple(v) for v in runs.values()})
-        h2(f'Clock domains from MMA on one SM (job {JOB})')
+        h2(f'Clock domains from MMA on one SM (job {JOB}, board {BUS})')
         table(['MMA SM', 'SMs that slow', 'MMA SM MHz', 'other SMs of domain MHz', 'SMs outside MHz', 'board W'], rows)
         allsm = [x for d in doms for x in d]
         cov = {x for g in gmap for x in g}
-        print(f'\n- Distinct domains: {len(doms)}, sizes {[len(d) for d in doms]}.')
+        print(f'\n- Board: {BUS}.')
+        print(f'- Distinct domains: {len(doms)}, sizes {[len(d) for d in doms]}.')
         print(f'- Disjoint: {len(allsm) == len(set(allsm))}. SMs covered: {len(set(allsm))} of {len(cov)}.')
         print(f'- Each MMA SM is in the domain it slows: {all(sm in d for sm, d in runs.items())}.')
         print(f'- Same domain from every MMA SM in it: {all(runs[s] == runs[t] for s in runs for t in runs if s in runs[t])}.')
         print(f'- Equal to DOMS in kernel/cap.cuh: {sorted(map(list, doms)) == sorted(cap_doms())}.')
         inside = all(any(set(g) <= set(d) for d in doms) for g in gmap)
         print(f'- Cluster groups: {len(gmap)}. Each is inside one domain: {inside}.')
+        maps[(JOB, BUS)] = doms
+    h2('Same map on every board?')
+    ref = cap_doms()
+    table(['job', 'board', 'domains', 'SMs covered', 'equal to DOMS'], [[j, b, len(d), len({x for g in d for x in g}), sorted(map(list, d)) == sorted(ref)] for (j, b), d in maps.items()])

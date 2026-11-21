@@ -118,12 +118,18 @@ def dom(seed):
     return ['pat=idle dur_s=1.5'] + [f'pat=one:{sm} data=zero dur_s=1.5 name=dom' for sm in sms]
 
 
+# dom2: every even SM (one per 2-SM pair), so no SM list taken from one board's map; run on every board (ranks 0-7).
+def dom2(seed):
+    sms = range(0, 148, 2)
+    return ['pat=idle dur_s=1.5'] + [f'pat=one:{sm} data=zero dur_s=1.5 name=dom' for sm in sms]
+
+
 SETS = {'p1': (p1, 10), 'p2': (p2, 20), 'p3': (p3, 30), 'l1': (l1, 40), 'l3': (l3, 50),
-        'rul': (rul, 70), 'wa': (wa, 80), 'wb': (wb, 90), 'e1s': (e1s, 100), 'dom': (dom, 0)}
+        'rul': (rul, 70), 'wa': (wa, 80), 'wb': (wb, 90), 'e1s': (e1s, 100), 'dom': (dom, 0), 'dom2': (dom2, 0)}
 
 if __name__ == '__main__':
     os.makedirs(D, exist_ok=True)
     for name, (fn, s0) in SETS.items():
-        for r in range(4):
+        for r in range(8 if name.startswith('dom') else 4):
             open(f'{D}/{name}_r{r}.txt', 'w').write('\n'.join(fn(s0 + r)) + '\n')
         print(f'{name:4s} {sum(1 for _ in open(f"{D}/{name}_r0.txt")):4d} launches per GPU')
