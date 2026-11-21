@@ -54,9 +54,3 @@ Before each launch, the GPU is idle for 2 s. If 0x4 is set before the launch sta
 | `probe_overhead.py` ★ | The effect of the clock-probe warp on the results. |
 
 ★ These experiments are not in the four questions. The medium-MMA background table in `heavy_after_burst.py` and the 0x4 columns of `limits_single_burst.py` and `thresholds_by_sm_count.py` also give results outside the four questions.
-
-## Data notes
-
-- The P1-P3 data came from a different build of `lm.cu` with 128 threads and no light-work warps.
-- The L3 copy (job 24360) used 2 x 512 MB buffers. L2 supplied most of its data, thus it is not a DRAM-bound result. The analysis does not use it as light work.
-- The 8 GB copy is DRAM-bound only in its first 50 ms. `light_after_burst.py` uses only the copy values for 0-20 ms and 20-50 ms.
