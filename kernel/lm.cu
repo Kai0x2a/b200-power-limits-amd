@@ -1,0 +1,323 @@
+// lm.cu: pattern player for the B200 power-limit study. SYNTHETIC, kernel-level.
+// One persistent launch per trial plays a schedule of contiguous phases (HEAVY or GAP) read with globaltimer.
+// Base: an earlier microbenchmark lean burst path (bf16 tile-free tcgen05 loop, one CTA per SM, 200 KB smem, warp 0 issues
+// batches of 64 MMAs M128 N256 K16 with two commits in flight). The MMA warp compares globaltimer with the next phase
+// edge once per batch (register compare only; no modulo, no global RMW in the issue loop).
+// Warp 1 = ruler on every SM: dependent FFMA chain when "on", else __nanosleep; it logs (globaltimer, clock64, fma count)
+// to a per-SM ring every >= ring_us. clock64/globaltimer gives the true SM clock; d(fma)/dt gives the victim speed.
+// hr=all (default): in HEAVY phases the ruler runs FFMA on every SM; hr=tracer: only on the 8 tracer SMs (ruler on/off check).
+// Gap modes (what the ruler does in GAP phases):
+//   dense  = FFMA on every SM;  sparse = FFMA on one SM per clock domain (tracers), others sleep;  quiet = all sleep.
+// Config lines on stdin, key=val:
+//   name= round= data=urand|zero n=148 gap=dense|sparse|quiet reset_s=2 ring_us=50 bin_us=100
+//   pat=<tokens>  tokens comma-separated: H<ms> (heavy), G<ms> (gap), <k>xH<ms>:G<ms> (k periods)
+//   L3 light phases (warps 2-7 of every CTA = workers; the ruler follows the gap mode in them):
+//     C<ms> HBM copy (16 x 512 B per warp step, ld.cg/st.cs over 2 x 8 GB; DRAM-bound, checked with ncu), F<ms> FFMA (4 independent chains per lane),
+//     M<ms> medium MMA: the heavy loop on mk= SMs only (spread over the 8 clock domains), others idle.
+//   The P1-P3 data came from an earlier build of this file with NT = 128 and no worker warps (same MMA and ruler loops).
+// Output: one JSON row per trial on stdout; binned traces (float32, [9 series][2 quantities][nbins]: 8 domains + all SMs,
+//   clock MHz and FFMA per us) to <outdir>/<tag>_<idx>.f32 (outdir/tag from env LM_OUT, LM_TAG).
+#include <iostream>
+#include <cstring>
+#include <fstream>
+#include "ptx.cuh"
+#include "cap.cuh"
+using namespace cap;
+
+constexpr int NT = 256, BBYTES = 32768, ABYTES = 16384, SMEM_BYTES = 200 * 1024;
+constexpr int MAXPH = 4096, PHS = 5;          // per (SM, phase): batches, batches in first 2 ms, first batch gt, last batch gt, light work units
+constexpr int REC = 3;                        // ring record: gt, clock64, fma count
+enum { K_GAP = 0, K_HEAVY = 1, K_COPY = 2, K_FFMA = 3, K_MED = 4 };
+constexpr size_t CBYTES = 8ull << 30;   // copy buffer bytes (each of src, dst); 8 GB so the copy is DRAM-bound (with 512 MB buffers ncu showed part of the traffic served from L2)
+enum { G_DENSE = 0, G_SPARSE = 1, G_QUIET = 2 };
+
+struct Params {
+  int data, n, nph, gapmode, hruler; float sd; long long total_ns, ring_ns; unsigned rcap;
+  const long long* ph_end; const int* ph_kind; const unsigned char* tracer; const unsigned char* med; const uint4* csrc; uint4* cdst;   // ph_end: end of phase i relative to t0 (ns)
+  u64* t0; volatile u64* h_t0; volatile int* h_flag;
+  u64* phs; u64* ring; unsigned* rcount; int* smout; float* sink;
+};
+DEVI u64 gt_w() { return __shfl_sync(0xffffffffu, gt(), 0); }
+
+__global__ void __launch_bounds__(NT, 1) lmk(const __grid_constant__ Params p) {
+  extern __shared__ uint8_t smem_raw[];
+  uint8_t* smem = (uint8_t*)(((uintptr_t)smem_raw + 1023) & ~(uintptr_t)1023);
+  uint8_t* Bs = smem; uint8_t* As = smem + BBYTES;
+  __shared__ uint64_t bar[2], fin; __shared__ uint32_t s_tmem; __shared__ unsigned s_sm;
+  const int b = blockIdx.x, tid = threadIdx.x, w = tid >> 5, lane = tid & 31;
+  if (tid == 0) { s_sm = smid(); p.smout[b] = (int)s_sm; }
+  const unsigned seed = hash32(b * 1000003u + 12345u);
+  for (int i = tid; i < BBYTES; i += NT) { unsigned short v = bf16_bits(i >> 1, p.data, p.sd, seed); Bs[i] = (i & 1) ? (v >> 8) : (v & 0xff); }
+  for (int i = tid; i < ABYTES; i += NT) { unsigned short v = bf16_bits(i >> 1, p.data, p.sd, seed ^ 0x5bd1e995u); As[i] = (i & 1) ? (v >> 8) : (v & 0xff); }
+  fence_proxy_async_smem();
+  if (tid == 0) {
+    mbar_init(&bar[0], 1); mbar_init(&bar[1], 1); mbar_init(&fin, 1); fence_mbar_init();
+    u64 tv = gt() + 400000ull; u64 old = atomicCAS(p.t0, 0ull, tv);
+    if (old == 0ull) { *p.h_t0 = tv; __threadfence_system(); *p.h_flag = 1; __threadfence_system(); }
+  }
+  if (w == 0) { tmem_alloc(&s_tmem, 256); tmem_relinquish(); }
+  tc_fence_before(); __syncthreads(); tc_fence_after();
+  const u64 t0 = *(volatile u64*)p.t0, tend = t0 + (u64)p.total_ns;
+  while (gt() < t0) {}
+  const bool is_med = p.med[s_sm] != 0;
+  if (w == 0) {
+    constexpr uint32_t idesc = make_idesc_bf16(128, 256);
+    const uint32_t tm = s_tmem;
+    const uint64_t ad = make_sdesc_k_sw128(smem_u32(As)), bd = make_sdesc_k_sw128(smem_u32(Bs));
+    uint32_t ph2[2] = {0, 0}, acc = 0; int q = 0; bool pend[2] = {false, false};
+    auto batch = [&]() {
+#pragma unroll 1
+      for (int j = 0; j < 16; j++)
+#pragma unroll
+        for (int k = 0; k < 4; k++) { umma_bf16_ss_w(tm, ad + 2 * k, bd + 2 * k, idesc, acc); acc = 1; }
+      umma_commit_w(&bar[q]); pend[q] = true;
+      if (pend[q ^ 1]) { mbar_wait(&bar[q ^ 1], ph2[q ^ 1]); ph2[q ^ 1] ^= 1; pend[q ^ 1] = false; }
+      q ^= 1;
+    };
+    auto drain = [&]() { for (int k = 0; k < 2; k++) if (pend[k]) { mbar_wait(&bar[k], ph2[k]); ph2[k] ^= 1; pend[k] = false; } };
+    int ph = 0; u64 pstart = t0, edge = t0 + (u64)p.ph_end[0]; int kind = p.ph_kind[0];
+    u64 nb = 0, nb2 = 0, tf = 0, tl = 0; const u64 w2 = 2000000ull;
+    auto mm = [&](int k) { return k == K_HEAVY || (k == K_MED && is_med); };
+    auto flush = [&]() { if (lane == 0 && mm(kind)) { u64* s = p.phs + ((u64)b * MAXPH + ph) * PHS; s[0] = nb; s[1] = nb2; s[2] = tf; s[3] = tl; } nb = nb2 = tf = tl = 0; };
+    for (;;) {
+      const u64 now = gt_w();
+      if (now >= edge) {
+        drain(); flush();
+        if (++ph >= p.nph) break;
+        pstart = edge; edge = t0 + (u64)p.ph_end[ph]; kind = p.ph_kind[ph];
+        continue;
+      }
+      if (mm(kind)) { batch(); if (!tf) tf = now; tl = now; nb++; if (now - pstart < w2) nb2++; }
+      else { drain(); __nanosleep(2000); }
+    }
+    drain();
+    umma_commit_w(&fin); mbar_wait(&fin, 0);
+  } else if (w == 1) {   // ruler
+    float x = 1.0f + lane * 1e-3f; const float a = 0.999999f, bb = 1e-6f;
+    const bool tr = p.tracer[s_sm] != 0;
+    u64* ring = p.ring + (u64)b * p.rcap * REC; unsigned nr = 0;
+    u64 n = 0, nextw = t0; int ph = 0; u64 edge = t0 + (u64)p.ph_end[0]; int kind = p.ph_kind[0];
+    for (;;) {
+      const u64 now = gt();
+      if (now >= tend) break;
+      while (now >= edge && ph + 1 < p.nph) { ph++; edge = t0 + (u64)p.ph_end[ph]; kind = p.ph_kind[ph]; }
+      const bool on = (kind == K_HEAVY && (p.hruler || tr)) || (kind == K_MED && p.med[s_sm]) || p.gapmode == G_DENSE || (p.gapmode == G_SPARSE && tr);
+      if (on) {
+#pragma unroll 1
+        for (int s = 0; s < 4; s++) {
+#pragma unroll
+          for (int k = 0; k < 256; k++) asm volatile("fma.rn.f32 %0, %0, %1, %2;" : "+f"(x) : "f"(a), "f"(bb));
+        }
+        n += 4 * 256;
+      } else __nanosleep(2000);
+      const u64 c = clock64(); const u64 g = gt();
+      if (g >= nextw && nr < p.rcap) {
+        if (lane == 0) { u64* r = ring + (u64)nr * REC; r[0] = g; r[1] = c; r[2] = n; }
+        nr++; nextw = g + (u64)p.ring_ns;
+      }
+    }
+    if (x == 12345.f) p.sink[b] = x;
+    if (lane == 0) p.rcount[b] = nr;
+  }
+  else {   // workers (warps 2-7): light work in C and F phases, sleep otherwise
+    const int wt = tid - 64, nw = NT - 64; const size_t gid = (size_t)b * nw + wt, gstride = (size_t)p.n * nw, nv = CBYTES / 16;
+    const int gw = b * (nw / 32) + (w - 2), gnw = p.n * (nw / 32); u64 it = 0; (void)gid; (void)gstride; (void)nv; float f0 = 1.f + tid * 1e-3f, f1 = f0 + .1f, f2 = f0 + .2f, f3 = f0 + .3f; const float a = 0.999999f, bb = 1e-6f;
+    int ph = 0; u64 edge = t0 + (u64)p.ph_end[0]; int kind = p.ph_kind[0]; u64 cnt = 0;
+    for (;;) {
+      const u64 now = gt();
+      if (now >= tend) break;
+      if (now >= edge) {
+        if (cnt && lane == 0) atomicAdd((unsigned long long*)(p.phs + ((u64)b * MAXPH + ph) * PHS + 4), (unsigned long long)cnt);
+        cnt = 0;
+        while (now >= edge && ph + 1 < p.nph) { ph++; edge = t0 + (u64)p.ph_end[ph]; kind = p.ph_kind[ph]; }
+        if (now >= edge) break;
+      }
+      if (kind == K_COPY) {   // 16 x 512 B per warp per step, ld.cg / st.cs, 8 GB buffers; cnt = bytes read + written (= DRAM bytes by ncu)
+        const u64 blk = ((u64)gw + it * (u64)gnw) * 16; uint4 v[16]; const uint8_t* src = (const uint8_t*)p.csrc; uint8_t* dst = (uint8_t*)p.cdst;
+#pragma unroll
+        for (int j = 0; j < 16; j++) { const u64 off = (((blk + j) * 512) & (CBYTES - 1)) + lane * 16;
+          asm volatile("ld.global.cg.v4.u32 {%0,%1,%2,%3}, [%4];" : "=r"(v[j].x), "=r"(v[j].y), "=r"(v[j].z), "=r"(v[j].w) : "l"(src + off)); }
+#pragma unroll
+        for (int j = 0; j < 16; j++) { const u64 off = (((blk + j) * 512) & (CBYTES - 1)) + lane * 16;
+          asm volatile("st.global.cs.v4.u32 [%0], {%1,%2,%3,%4};" :: "l"(dst + off), "r"(v[j].x), "r"(v[j].y), "r"(v[j].z), "r"(v[j].w) : "memory"); }
+        it++; cnt += 16ull * 512 * 2;
+      } else if (kind == K_FFMA) {   // 4 chains x 256 FFMA per lane; cnt = FLOP of this warp
+#pragma unroll 1
+        for (int s = 0; s < 4; s++) {
+#pragma unroll
+          for (int k = 0; k < 64; k++) { asm volatile("fma.rn.f32 %0, %0, %1, %2;" : "+f"(f0) : "f"(a), "f"(bb)); asm volatile("fma.rn.f32 %0, %0, %1, %2;" : "+f"(f1) : "f"(a), "f"(bb));
+            asm volatile("fma.rn.f32 %0, %0, %1, %2;" : "+f"(f2) : "f"(a), "f"(bb)); asm volatile("fma.rn.f32 %0, %0, %1, %2;" : "+f"(f3) : "f"(a), "f"(bb)); }
+        }
+        cnt += 4ull * 256 * 2 * 32;
+      } else __nanosleep(2000);
+    }
+    if (cnt && lane == 0) atomicAdd((unsigned long long*)(p.phs + ((u64)b * MAXPH + ph) * PHS + 4), (unsigned long long)cnt);
+    if (f0 + f1 + f2 + f3 == 12345.f) p.sink[b] = f0;
+  }
+  __syncwarp();
+  tc_fence_before(); __syncthreads(); tc_fence_after();
+  if (w == 0) tmem_dealloc(s_tmem, 256);
+}
+
+// ---------------- host
+static double now_s() { return Nvml::now(); }
+static double med(std::vector<double> v) { if (v.empty()) return -1; std::sort(v.begin(), v.end()); return v[v.size() / 2]; }
+template <class T> static std::string jarr(const std::vector<T>& v, const char* f) { std::string s = "["; char b[64]; for (size_t i = 0; i < v.size(); i++) { snprintf(b, sizeof b, f, v[i]); s += (i ? "," : ""); s += b; } return s + "]"; }
+
+// pattern: "G50,H100,G1000" or "G50,500xH1:G9,G100"; ms values may be fractional
+static bool parse_pat(const std::string& s, std::vector<long long>& ends, std::vector<int>& kinds) {
+  ends.clear(); kinds.clear(); long long t = 0;
+  auto add = [&](char k, double ms) { if (ms <= 0) return; t += (long long)(ms * 1e6 + 0.5); ends.push_back(t); kinds.push_back(k == 'H' ? K_HEAVY : k == 'C' ? K_COPY : k == 'F' ? K_FFMA : k == 'M' ? K_MED : K_GAP); };
+  std::stringstream ss(s); std::string tok;
+  while (std::getline(ss, tok, ',')) {
+    auto x = tok.find('x');
+    if (x != std::string::npos) {
+      const int k = atoi(tok.substr(0, x).c_str()); const std::string body = tok.substr(x + 1); auto c = body.find(':');
+      if (c == std::string::npos) return false;
+      const std::string A = body.substr(0, c), B = body.substr(c + 1);
+      for (int i = 0; i < k; i++) { add(A[0], atof(A.c_str() + 1)); add(B[0], atof(B.c_str() + 1)); }
+    } else if (!tok.empty() && strchr("HGCFM", tok[0])) add(tok[0], atof(tok.c_str() + 1));
+    else return false;
+  }
+  // merge adjacent phases of the same kind
+  std::vector<long long> e2; std::vector<int> k2;
+  for (size_t i = 0; i < ends.size(); i++) { if (!k2.empty() && k2.back() == kinds[i]) e2.back() = ends[i]; else { e2.push_back(ends[i]); k2.push_back(kinds[i]); } }
+  ends = e2; kinds = k2; return !ends.empty() && (int)ends.size() <= MAXPH;
+}
+
+int main() {
+  Dev D = init_dev();
+  CK(cudaFuncSetAttribute(lmk, cudaFuncAttributeMaxDynamicSharedMemorySize, SMEM_BYTES));
+  const int nsm = D.nsm;
+  const char* outdir = getenv("LM_OUT"); const char* tag = getenv("LM_TAG");
+  const std::string od = outdir ? outdir : ".", tg = tag ? tag : "lm";
+  const unsigned RCAP_MAX = 240000;   // 12 s at 50 us
+  Params P0; memset(&P0, 0, sizeof P0);
+  u64* d_t0; CK(cudaMalloc(&d_t0, 8)); P0.t0 = d_t0;
+  long long* d_end; CK(cudaMalloc(&d_end, MAXPH * 8)); int* d_kind; CK(cudaMalloc(&d_kind, MAXPH * 4));
+  unsigned char* d_tr; CK(cudaMalloc(&d_tr, 256)); unsigned char* d_med; CK(cudaMalloc(&d_med, 256));
+  uint4 *d_cs, *d_cd; CK(cudaMalloc(&d_cs, CBYTES)); CK(cudaMalloc(&d_cd, CBYTES)); fill_bytes<<<1184, 256>>>((unsigned char*)d_cs, CBYTES, 0, D_URAND, 0.02f, 777u); CK(cudaDeviceSynchronize()); CK(cudaMemset(d_cd, 0, CBYTES));
+  u64* d_phs; CK(cudaMalloc(&d_phs, (size_t)nsm * MAXPH * PHS * 8));
+  u64* d_ring; CK(cudaMalloc(&d_ring, (size_t)nsm * RCAP_MAX * REC * 8));
+  unsigned* d_rc; CK(cudaMalloc(&d_rc, nsm * 4)); int* d_sm; CK(cudaMalloc(&d_sm, nsm * 4));
+  float* d_sink; CK(cudaMalloc(&d_sink, nsm * 4));
+  P0.ph_end = d_end; P0.ph_kind = d_kind; P0.tracer = d_tr; P0.med = d_med; P0.csrc = d_cs; P0.cdst = d_cd; P0.phs = d_phs; P0.ring = d_ring; P0.rcount = d_rc; P0.smout = d_sm; P0.sink = d_sink;
+  volatile u64* h; CK(cudaHostAlloc((void**)&h, 256, cudaHostAllocMapped));
+  u64* hd; CK(cudaHostGetDevicePointer((void**)&hd, (void*)h, 0));
+  P0.h_t0 = hd; P0.h_flag = (volatile int*)(hd + 1); volatile int* h_flag = (volatile int*)(h + 1);
+  { cudaEvent_t e0, e1; CK(cudaEventCreate(&e0)); CK(cudaEventCreate(&e1)); CK(cudaMemcpy(d_cd, d_cs, CBYTES, cudaMemcpyDeviceToDevice));
+    CK(cudaEventRecord(e0)); for (int i = 0; i < 10; i++) CK(cudaMemcpyAsync(d_cd, d_cs, CBYTES, cudaMemcpyDeviceToDevice)); CK(cudaEventRecord(e1)); CK(cudaEventSynchronize(e1));
+    float ms; CK(cudaEventElapsedTime(&ms, e0, e1)); fprintf(stderr, "# cudaMemcpy D2D 8 GB: %.3g B/s (read + write)\n", 10.0 * 2 * CBYTES / (ms * 1e-3)); }
+  const double off = gt_offset(0);
+  Nvml nv; nv.start(D.nd);
+  std::map<int, Part> parts;
+  fprintf(stderr, "# gt offset %.6f\n", off);
+  std::string line; int idx = 0;
+  while (std::getline(std::cin, line)) {
+    if (line.empty() || line[0] == '#') continue;
+    Cfg c(line);
+    const std::string name = c.s("name", ""), dstr = c.s("data", "urand"), gstr = c.s("gap", "sparse"), pat = c.s("pat", "G50,H100,G1000");
+    const int nreq = (int)c.d("n", nsm);
+    std::vector<long long> ends; std::vector<int> kinds;
+    if (!parse_pat(pat, ends, kinds)) { fprintf(stderr, "bad pat %s\n", pat.c_str()); return 1; }
+    if (!parts.count(nreq)) parts[nreq] = make_part(D, nreq);
+    Part& pp = parts[nreq]; const int nA = pp.nA;
+    // tracers: the lowest SM id of partition A in each clock domain
+    std::vector<unsigned char> tr(256, 0); std::vector<int> trsm;
+    for (int d = 0; d < 8; d++) for (int s : pp.smA) if (D.dom_of[s] == d) { tr[s] = 1; trsm.push_back(s); break; }
+    Params p = P0; p.data = data_kind(dstr); p.sd = (float)c.d("sd", 0.02); p.n = nA; p.nph = (int)ends.size();
+    p.gapmode = gstr == "dense" ? G_DENSE : gstr == "quiet" ? G_QUIET : G_SPARSE;
+    const std::string hrs = c.s("hr", "all"); p.hruler = hrs != "tracer";
+    p.total_ns = ends.back(); p.ring_ns = (long long)(c.d("ring_us", 50) * 1e3);
+    p.rcap = (unsigned)std::min<double>(RCAP_MAX, p.total_ns / (double)p.ring_ns * 1.2 + 1000);
+    const double bin_us = c.d("bin_us", 100);
+    CK(cudaMemcpy(d_end, ends.data(), ends.size() * 8, cudaMemcpyHostToDevice)); CK(cudaMemcpy(d_kind, kinds.data(), kinds.size() * 4, cudaMemcpyHostToDevice));
+    CK(cudaMemcpy(d_tr, tr.data(), 256, cudaMemcpyHostToDevice));
+    // medium-MMA SMs: mk SMs of partition A, round-robin over the 8 clock domains
+    const int mk = (int)c.d("mk", 0); std::vector<unsigned char> mdm(256, 0); std::vector<int> mdsm;
+    { std::vector<std::vector<int>> bydom(8); for (int s : pp.smA) if (D.dom_of[s] >= 0) bydom[D.dom_of[s]].push_back(s);
+      for (size_t i = 0; (int)mdsm.size() < mk; i++) { bool any = false; for (int d = 0; d < 8 && (int)mdsm.size() < mk; d++) if (i < bydom[d].size()) { mdm[bydom[d][i]] = 1; mdsm.push_back(bydom[d][i]); any = true; } if (!any) break; } }
+    CK(cudaMemcpy(d_med, mdm.data(), 256, cudaMemcpyHostToDevice));
+    CK(cudaMemset(d_t0, 0, 8)); CK(cudaMemset(d_phs, 0, (size_t)nA * MAXPH * PHS * 8)); CK(cudaMemset(d_rc, 0, nsm * 4));
+    CK(cudaDeviceSynchronize());
+    // reset: idle, then check the last 100 ms of NVML
+    const double reset_s = c.d("reset_s", 2.0);
+    std::this_thread::sleep_for(std::chrono::duration<double>(reset_s));
+    const double hr = now_s(); auto rs = nv.summary(hr - 0.1, hr);
+    *h_flag = 0; nv.clear();
+    const u64 e0 = nv.energy_mj(); const double he0 = now_s();
+    lmk<<<nA, NT, SMEM_BYTES, pp.sA>>>(p); CK(cudaGetLastError());
+    double tw = now_s();
+    while (*h_flag == 0) if (now_s() - tw > 10) { fprintf(stderr, "kernel did not start\n"); return 1; }
+    const u64 t0g = *(volatile u64*)h; const double h0 = t0g * 1e-9 - off;
+    const double t0_wall = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count() - (now_s() - h0);   // W: wall time of t0 (aligns external samplers)
+    CK(cudaStreamSynchronize(pp.sA));
+    const u64 e1 = nv.energy_mj(); const double he1 = now_s();
+    const double h1 = h0 + p.total_ns * 1e-9;
+    // NVML per sample inside [h0 - 50 ms, h1 + 50 ms], time relative to t0 in ms
+    std::vector<double> nt; std::vector<unsigned> nmhz, nmw, ntemp, nrsn;
+    { std::lock_guard<std::mutex> l(nv.mu); for (auto& x : nv.s) if (x.t >= h0 - 0.05 && x.t <= h1 + 0.05) { nt.push_back((x.t - h0) * 1e3); nmhz.push_back(x.mhz); nmw.push_back(x.mw / 1000); ntemp.push_back(x.temp); nrsn.push_back((unsigned)x.reasons); } }
+    auto sm = nv.summary(h0, h1);
+    // device data
+    std::vector<unsigned> rc(nA); CK(cudaMemcpy(rc.data(), d_rc, nA * 4, cudaMemcpyDeviceToHost));
+    std::vector<int> smv(nA); CK(cudaMemcpy(smv.data(), d_sm, nA * 4, cudaMemcpyDeviceToHost));
+    std::vector<u64> phs((size_t)nA * MAXPH * PHS); CK(cudaMemcpy(phs.data(), d_phs, phs.size() * 8, cudaMemcpyDeviceToHost));
+    std::vector<u64> ring((size_t)nA * p.rcap * REC); CK(cudaMemcpy(ring.data(), d_ring, ring.size() * 8, cudaMemcpyDeviceToHost));
+    // binned traces: per SM, segment (dclk, dgt, dfma) assigned to the bin of its midpoint
+    const double bin_ns = bin_us * 1e3; const int nbin = (int)std::ceil(p.total_ns / bin_ns);
+    std::vector<float> sc((size_t)nA * nbin, 0), sg((size_t)nA * nbin, 0), sf((size_t)nA * nbin, 0);
+    double rsp = 0; long nrsp = 0; unsigned rmin = ~0u;
+    for (int b = 0; b < nA; b++) {
+      const u64* r = &ring[(size_t)b * p.rcap * REC]; rmin = std::min(rmin, rc[b]);
+      for (unsigned i = 1; i < rc[b]; i++) {
+        const double g0 = (double)(r[(i - 1) * REC] - t0g), g1 = (double)(r[i * REC] - t0g), dg = g1 - g0;
+        if (dg <= 0) continue; rsp += dg; nrsp++;
+        const int k = (int)((g0 + g1) * 0.5 / bin_ns); if (k < 0 || k >= nbin) continue;
+        sc[(size_t)b * nbin + k] += (float)(r[i * REC + 1] - r[(i - 1) * REC + 1]); sg[(size_t)b * nbin + k] += (float)dg;
+        sf[(size_t)b * nbin + k] += (float)(r[i * REC + 2] - r[(i - 1) * REC + 2]);
+      }
+    }
+    std::vector<float> tr9((size_t)9 * 2 * nbin, -1.f);
+    { std::vector<std::vector<double>> vc(9), vf(9);
+      for (int k = 0; k < nbin; k++) {
+        for (int d = 0; d < 9; d++) { vc[d].clear(); vf[d].clear(); }
+        for (int b = 0; b < nA; b++) { const float g = sg[(size_t)b * nbin + k]; if (g <= 0) continue; const int d = D.dom_of[smv[b]];
+          const double cm = sc[(size_t)b * nbin + k] / g * 1e3, fr = sf[(size_t)b * nbin + k] / g * 1e3;   // MHz, FFMA per us (per lane)
+          if (d >= 0) { vc[d].push_back(cm); if (fr > 0) vf[d].push_back(fr); } vc[8].push_back(cm); if (fr > 0) vf[8].push_back(fr); }
+        for (int d = 0; d < 9; d++) { tr9[((size_t)d * 2 + 0) * nbin + k] = (float)med(vc[d]); tr9[((size_t)d * 2 + 1) * nbin + k] = (float)med(vf[d]); }
+      } }
+    char fn[512]; snprintf(fn, sizeof fn, "%s/%s_%04d.f32", od.c_str(), tg.c_str(), idx);
+    { std::ofstream f(fn, std::ios::binary); f.write((const char*)tr9.data(), tr9.size() * 4); }
+    // per-phase stats over SMs (HEAVY phases): batches, first-2ms batches, edge errors
+    std::vector<double> pb, pb2, pe0, pe1, plt;   // pe0: max(first batch - phase start) us, pe1: max(phase end - last batch) us
+    for (int i = 0; i < p.nph; i++) {
+      { double lt = 0; for (int b = 0; b < nA; b++) lt += phs[((size_t)b * MAXPH + i) * PHS + 4]; plt.push_back(lt); }
+      if (kinds[i] != K_HEAVY && kinds[i] != K_MED) { pb.push_back(-1); pb2.push_back(-1); pe0.push_back(-1); pe1.push_back(-1); continue; }
+      const double st = (i ? ends[i - 1] : 0), en = ends[i]; double s0 = 0, s2 = 0, m0 = 0, m1 = 0;
+      for (int b = 0; b < nA; b++) { const u64* s = &phs[((size_t)b * MAXPH + i) * PHS]; s0 += s[0]; s2 += s[1];
+        if (s[0]) { m0 = std::max(m0, ((double)(s[2] - t0g) - st) * 1e-3); m1 = std::max(m1, (en - (double)(s[3] - t0g)) * 1e-3); } }
+      pb.push_back(s0); pb2.push_back(s2); pe0.push_back(m0); pe1.push_back(m1);
+    }
+    const double Pj = (e1 - e0) / 1000.0 / (he1 - he0);
+    std::string out; char b[1024];
+    snprintf(b, sizeof b, "{\"bus\":\"%s\",\"idx\":%d,\"name\":\"%s\",\"hr\":\"%s\",\"round\":%d,\"ev\":%d,\"data\":\"%s\",\"gap\":\"%s\",\"pat\":\"%s\",\"n_req\":%d,\"nA\":%d,"
+             "\"reset_s\":%.2f,\"reset_rsn\":\"0x%llx\",\"reset_mhz\":%.0f,\"reset_temp\":%.1f,\"reset_w\":%.1f,\"reset_ok\":%s,"
+             "\"total_ms\":%.3f,\"ring_us\":%.1f,\"ring_dt_us\":%.2f,\"ring_min\":%u,\"rcap\":%u,\"bin_us\":%.1f,\"nbin\":%d,\"trace\":\"%s\",",
+             D.bus, idx, name.c_str(), hrs.c_str(), (int)c.d("round", -1), (int)c.d("ev", -1), dstr.c_str(), gstr.c_str(), pat.c_str(), nreq, nA,
+             reset_s, rs.rsn_or, rs.mhz_avg, rs.temp, rs.w_avg, (rs.rsn_or & 4) ? "false" : "true",
+             p.total_ns * 1e-6, p.ring_ns * 1e-3, nrsp ? rsp / nrsp * 1e-3 : -1, rmin, p.rcap, bin_us, nbin, fn);
+    out = b;
+    snprintf(b, sizeof b, "\"t0_wall\":%.6f,", t0_wall); out += b;
+    snprintf(b, sizeof b, "\"P_W_counter\":%.2f,\"nvml_mhz\":%.1f,\"w_avg\":%.2f,\"w_max\":%.2f,\"share4\":%.4f,\"reasons\":\"0x%llx\",\"temp\":%.1f,\"nsamp\":%d,\"valid_zero\":%s,",
+             Pj, sm.mhz_avg, sm.w_avg, sm.w_max, sm.share4, sm.rsn_or, sm.temp, sm.n, valid_zero(sm, Pj) ? "true" : "false");
+    out += b;
+    std::vector<double> pst; for (int i = 0; i < p.nph; i++) pst.push_back((i ? ends[i - 1] : 0) * 1e-6);
+    out += "\"ph_kind\":" + jarr(kinds, "%d") + ",\"ph_start_ms\":" + jarr(pst, "%.3f") + ",\"ph_batches\":" + jarr(pb, "%.0f") + ",\"ph_batches_2ms\":" + jarr(pb2, "%.0f") + ",\"ph_light\":" + jarr(plt, "%.0f") + ",\"mk\":" + std::to_string(mk) + ",\"med_sm\":" + jarr(mdsm, "%d");
+    out += ",\"ph_edge0_us\":" + jarr(pe0, "%.1f") + ",\"ph_edge1_us\":" + jarr(pe1, "%.1f");
+    out += ",\"tracer_sm\":" + jarr(trsm, "%d");
+    out += ",\"nv_t_ms\":" + jarr(nt, "%.2f") + ",\"nv_mhz\":" + jarr(nmhz, "%u") + ",\"nv_w\":" + jarr(nmw, "%u") + ",\"nv_temp\":" + jarr(ntemp, "%u") + ",\"nv_rsn\":" + jarr(nrsn, "%u");
+    out += "}";
+    puts(out.c_str()); fflush(stdout); idx++;
+  }
+  nv.stop(); return 0;
+}

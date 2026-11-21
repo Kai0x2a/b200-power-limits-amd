@@ -1,0 +1,121 @@
+"""Config sets for build/lm: python3 harness/configs.py -> cfg/<set>_r<rank>.txt (rank 0..3, one file per GPU).
+
+Each line is one lm launch (key=val). lm idles reset_s = 2 s before each launch and drops the row if NVML 0x4 is set.
+Pairs (data=urand, data=zero) stay adjacent. Rounds alternate order (ABAB): odd rounds reverse the item order and the order
+inside each pair. A seed per (set, rank) also shuffles the items inside each round. The seeds reproduce the runs in results/."""
+import os, random
+
+D = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'cfg')
+PAIR = lambda base: (f'{base} data=urand', f'{base} data=zero')
+
+
+def rounds(items, nr, seed):
+    out = []
+    for r in range(nr):
+        seq = list(items); random.Random(seed * 100 + r).shuffle(seq)
+        if r % 2: seq = list(reversed(seq))
+        for it in seq:
+            g = it if isinstance(it, tuple) else (it,)
+            if r % 2: g = tuple(reversed(g))
+            out += [f'{x} round={r} ev={r}' for x in g]
+    return out
+
+
+# P1: one burst of T ms after reset, then 1 s of gap (clock and ruler speed after the burst).
+def p1(seed):
+    it = []
+    for T in (20, 50, 100, 200, 500):
+        for gp in ('dense', 'sparse'): it.append(PAIR(f'name=p1 T={T} n=148 pat=G50,H{T},G1000 gap={gp}'))
+    for T in (100, 500): it.append(PAIR(f'name=p1 T={T} n=148 pat=G50,H{T},G1000 gap=quiet'))
+    for T in (100, 500):
+        for gp in ('dense', 'sparse'): it.append(PAIR(f'name=p1 T={T} n=112 pat=G50,H{T},G1000 gap={gp}'))
+    return rounds(it, 6, seed)
+
+
+# P2: burst A, idle gap g, then a 20 ms test burst B; p2ref = B after reset.
+def p2(seed):
+    it = []
+    for A in (100, 500):
+        for g in (20, 50, 100, 200, 500, 1000):
+            base = f'name=p2 A={A} g={g} pat=G50,H{A},G{g},H20,G300 gap=sparse'
+            it.append(PAIR(base) if (A == 500 and g in (20, 200)) else f'{base} data=urand')
+    it.append('name=p2ref A=0 g=-1 pat=G50,H20,G300 gap=sparse data=urand')
+    return rounds(it, 6, seed)
+
+
+# P3: 10 % duty cycle at four burst lengths (1, 10, 100, 500 ms on).
+def p3(seed):
+    it = []
+    for on, off, dur in ((1, 9, 5000), (10, 90, 5000), (100, 900, 5000), (500, 4500, 10000)):
+        it.append(PAIR(f'name=p3 on={on} off={off} pat=G50,{dur // (on + off)}xH{on}:G{off},G100 gap=sparse'))
+    return rounds(it, 2, seed)
+
+
+# L1: one 500 ms burst after reset at n = 96..148 SMs.
+def l1(seed):
+    return rounds([PAIR(f'name=l1 n={n} T=500 pat=G50,H500,G500 gap=sparse') for n in (96, 104, 112, 120, 128, 136, 148)], 6, seed)
+
+
+# L3: A = 500 ms, gap g filled with light work X, then a 20 ms test burst B. l3x = X alone after reset, then B.
+LIGHT = {'idle': ('G', ''), 'copy': ('C', ''), 'ffma': ('F', ''), 'med64': ('M', ' mk=64'), 'med88': ('M', ' mk=88')}
+def l3(seed):
+    it = []
+    for x, (k, extra) in LIGHT.items():
+        for g in (20, 50, 100, 200, 500):
+            it.append(f'name=l3 X={x} A=500 g={g} pat=G50,H500,{k}{g},H20,G300 gap=sparse data=urand{extra}')
+        if x != 'idle': it.append(f'name=l3x X={x} A=0 g=200 pat=G50,{k}200,H20,G300 gap=sparse data=urand{extra}')
+    it.append('name=l3ref X=none A=0 g=-1 pat=G50,H20,G300 gap=sparse data=urand')
+    return rounds(it, 6, seed)
+
+
+# rul: ruler FFMA on all SMs (hr=all, as in every other set) vs on the 8 tracer SMs only; 10 ms slices give an MMA-only speed trace.
+def rul(seed):
+    it = []
+    for hr in ('all', 'tracer'):
+        for T in (100, 500):
+            it.append(PAIR(f'name=rul hr={hr} T={T} sliced=1 n=148 pat=G50,{",".join(["H10"] * (T // 10))},G500 gap=sparse'))
+        it.append(PAIR(f'name=rul hr={hr} T=500 sliced=0 n=148 pat=G50,H500,G500 gap=sparse'))
+    return rounds(it, 6, seed)
+
+
+# wa: W1 burst power per n (25 x [20 ms burst, 180 ms gap]) + idle control; W4 one 500 ms burst at more n; W4long one 2.5 s burst.
+def wa(seed):
+    it = [PAIR(f'name=w1 n={n} pat=G50,25xH20:G180,G100 gap=sparse') for n in (96, 100, 104, 108, 112, 120, 128, 132, 136, 148)]
+    it.append('name=w1idle n=148 pat=G5150 gap=sparse data=zero')
+    it += [PAIR(f'name=w4 n={n} T=500 pat=G50,H500,G500 gap=sparse') for n in (100, 108, 130, 132, 134)]
+    it.append(PAIR('name=w4long n=148 T=2500 pat=G50,H2500,G500 gap=sparse'))
+    return rounds(it, 3, seed)
+
+
+# wb: W2 light work (F = FFMA, C = copy) right after a burst of T ms, and alone (w2x); W3a 10 ms burst after A = 500 ms and
+# idle gap g = 1..50 ms; W3b 10 ms all-SM steps on top of medium MMA on mk SMs.
+def wb(seed):
+    it = []
+    for x in ('F', 'C'):
+        xs = f'{x}20,G0.001,{x}30,G0.001,{x}50,G0.001,{x}100'   # 1 us gaps keep the four light sub-phases separate
+        for T in (10, 20, 30, 500): it.append(PAIR(f'name=w2 X={x} T={T} n=148 pat=G50,H{T},{xs},G200 gap=sparse'))
+        it.append(f'name=w2x X={x} T=0 n=148 pat=G50,{xs},G200 gap=sparse data=urand')
+    for g in (1, 2, 5, 10, 20, 50): it.append(f'name=w3a g={g} n=148 pat=G50,H500,G{g},H10,G300 gap=sparse data=urand')
+    it.append('name=w3aref g=-1 n=148 pat=G50,H10,G300 gap=sparse data=urand')
+    it.append('name=w3a g=5 n=148 pat=G50,H500,G5,H10,G300 gap=sparse data=zero')
+    for mk in (96, 112):
+        it.append(PAIR(f'name=w3b mk={mk} step=1 n=148 pat=G50,M300,{",".join(["H10,M90"] * 5)},G300 gap=sparse'))
+        it.append(PAIR(f'name=w3b mk={mk} step=0 n=148 pat=G50,M800,G300 gap=sparse'))
+    it.append(PAIR('name=w3b mk=0 step=1 n=148 pat=G50,G300,5xH10:G90,G300 gap=sparse'))
+    return rounds(it, 4, seed)
+
+
+# e1s: one 1.2 s burst after reset at n = 104..148 (does anything change after the ~400 ms second step, and does it depend on n?).
+def e1s(seed):
+    return rounds([PAIR(f'name=e1s n={n} T=1200 pat=G50,H1200,G500 gap=sparse') for n in (104, 112, 120, 136, 148)], 3, seed)
+
+
+SETS = {'p1': (p1, 10), 'p2': (p2, 20), 'p3': (p3, 30), 'l1': (l1, 40), 'l3': (l3, 50),
+        'rul': (rul, 70), 'wa': (wa, 80), 'wb': (wb, 90), 'e1s': (e1s, 100)}
+
+if __name__ == '__main__':
+    os.makedirs(D, exist_ok=True)
+    for name, (fn, s0) in SETS.items():
+        for r in range(4):
+            open(f'{D}/{name}_r{r}.txt', 'w').write('\n'.join(fn(s0 + r)) + '\n')
+        print(f'{name:4s} {sum(1 for _ in open(f"{D}/{name}_r0.txt")):4d} launches per GPU')
