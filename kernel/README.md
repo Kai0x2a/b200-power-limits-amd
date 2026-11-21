@@ -27,7 +27,7 @@ This file tells how `lm.cu` makes a burst of heavy work, where the clock probe i
 ## The clock probe
 
 - Warp 1 of each CTA is the clock probe (`ruler` in the code). It does a chain of dependent FFMA, or it sleeps.
-- At intervals of 50 us, it writes globaltimer, `clock64`, and its FFMA count to a ring buffer in global memory.
+- At intervals of 50 us, it writes globaltimer, `clock64`, and its FFMA count to a buffer in global memory.
 - The probe reads two counters at the same time to get the SM clock.
   It divides the change in `clock64` by the change in globaltimer for the same interval.
   - `clock64` counts the cycles of this SM. Its rate changes when the SM clock changes.
@@ -45,7 +45,14 @@ This file tells how `lm.cu` makes a burst of heavy work, where the clock probe i
 
 - Before each launch, the GPU is idle for 2 s (`reset_s`). If NVML shows 0x4 in the last 100 ms of the idle time, the analysis does not use the launch.
 - A host thread reads NVML at 1 ms intervals: clock, power, temperature, and clocks-event reasons. The NVML energy counter gives the mean power of the launch.
-- After the launch, the host puts the ring-buffer data in 0.1 ms bins. For each bin, it keeps the median over the SMs of each clock domain and over all SMs.
+
+A kernel cannot send data to the host during the launch.
+Thus each probe writes its records to a buffer for its SM in global memory (`ring` in the code), and the host reads the buffers after the launch.
+The buffer has space for 1.2 times the number of records in the launch, plus 1000, with a maximum of 240,000 records (12 s).
+The probe stops when its buffer is full and does not write over earlier records.
+The record times are different on each SM. Thus the host puts each interval in a 0.1 ms bin by its globaltimer value.
+For each bin, the host keeps the median over the SMs of each clock domain and over all SMs.
+
 - The host writes one trace file for each launch: `float32 [9 series][2 values][bins]`. The values are the SM clock (MHz) and the probe FFMA rate.
 - The host writes one JSON row for each launch: the config, the phase times, the batch and work counts, the energy-counter power, and the NVML samples.
 - The analysis uses windows in ms after a phase starts. For each GPU, it calculates the median over all launches of one config. Each table cell shows the median over GPUs, with [min, max].
