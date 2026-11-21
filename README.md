@@ -12,6 +12,7 @@ All work is synthetic. One persistent kernel does a schedule of phases and recor
 |---|---|
 | `kernel/README.md` | How the experiments make a burst, where the clock probe is, and how we get the numbers. |
 | `kernel/lm.cu` | The pattern player. Warp 0 issues MMA, warp 1 records the clock, warps 2-7 do light work. |
+| `kernel/smclock.cu` | The clock-domain test. It runs MMA on one SM and records the clock of each SM. |
 | `harness/configs.py` | The config sets. The seeds give the same configs as the jobs in `results/`. |
 | `harness/job.sh`, `harness/run.sh` | The Slurm entry and the per-GPU runner. |
 | `harness/nvml.py` | An NVML dump and an instant-power sampler. |
@@ -60,5 +61,6 @@ Before each launch, the GPU is idle for 2 s. If 0x4 is set before the launch sta
 | `thresholds_by_sm_count.py` | The burst power for each SM count, and the limits that act at each SM count. |
 | `duty_cycle.py` ★ | The cost of the same 10 % duty cycle at four burst lengths. |
 | `probe_overhead.py` ★ | The effect of the clock-probe warp on the results. |
+| `clock_domains.py` ★ | The 8 groups of SMs that share one clock (the clock domains). |
 
 ★ These experiments are not in the four questions above. The medium-MMA background table in `heavy_after_burst.py` and the 0x4 columns of `limits_single_burst.py` and `thresholds_by_sm_count.py` also give results outside the four questions.

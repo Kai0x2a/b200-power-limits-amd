@@ -15,7 +15,8 @@ for s in "$@"; do
   cp "$c" "$out.cfg"
   SP=""; if [ "$s" = wa ]; then $PY -I harness/nvml.py sample 900 "$LM_OUT/inst_${J}_r$R.csv" & SP=$!; fi
   echo "set $s start $(date +%T)"
-  LM_TAG=${s}_r$R ./build/lm < "$c" > "$out.jsonl" 2> "$out.err"
+  BIN=./build/lm; [ "$s" = dom ] && BIN=./build/smclock     # dom uses the clock-domain kernel
+  LM_TAG=${s}_r$R $BIN < "$c" > "$out.jsonl" 2> "$out.err"
   echo "set $s exit $? end $(date +%T) rows $(wc -l < "$out.jsonl")"
   [ -n "$SP" ] && kill $SP
 done
