@@ -43,22 +43,18 @@ This file tells how `lm.cu` makes a burst of heavy work, where the clock probe i
 
 ## Timing and reports
 
-- Before each launch, the GPU is idle for 2 s (`reset_s`). If NVML shows 0x4 in the last 100 ms of the idle time, the analysis does not use the launch.
-- A host thread reads NVML at 1 ms intervals: clock, power, temperature, and clocks-event reasons. The NVML energy counter gives the mean power of the launch.
-
 A kernel cannot send data to the host during the launch.
 Thus each probe writes its records to a buffer for its SM in global memory (`ring` in the code), and the host reads the buffers after the launch.
 The buffer has space for 1.2 times the number of records in the launch, plus 1000, with a maximum of 240,000 records (12 s).
 The probe stops when its buffer is full and does not write over earlier records.
 The record times are different on each SM, thus the host puts each interval in a 0.1 ms bin by its globaltimer value.
-For each bin, the host keeps the median over the SMs of each clock domain and over all SMs.
 
-The SMs do not all have the same clock: MMA on one SM decreased the clock of only 16 to 20 SMs, from 1963-1965 MHz to 1839-1853 MHz.
-We use `smclock.cu` (config set `dom`, `analysis/clock_domains.py`) to find these groups of SMs, the clock domains.
-Each launch runs MMA on one SM, and the probe on each other SM measures its clock. An SM is in the domain if its clock is less than 97 % of the fastest SM.
-Two runs on two GPUs found the same 8 domains, which are the `DOMS` table in `cap.cuh`.
-Public sources give 8 GPCs for B200, but we found no public document that gives a clock for each GPC.
-
+- Before each launch, the GPU is idle for 2 s (`reset_s`). If NVML shows 0x4 in the last 100 ms of the idle time, the analysis does not use the launch.
+- A host thread reads NVML at 1 ms intervals: clock, power, temperature, and clocks-event reasons. The NVML energy counter gives the mean power of the launch.
+- For each 0.1 ms bin, the host keeps the median over the SMs of each clock domain and over all SMs.
+- A clock domain is a group of SMs with one clock. MMA on one SM decreased the clock of only 16 to 20 SMs, from 1963-1965 MHz to 1839-1853 MHz.
+- `smclock.cu` (config set `dom`, `analysis/clock_domains.py`) finds the domains. Each launch runs MMA on one SM, and the probe on each other SM measures its clock.
+  An SM is in the domain if its clock is less than 97 % of the fastest SM. Two runs on two GPUs found the same 8 domains, which are the `DOMS` table in `cap.cuh`.
 - The host writes one trace file for each launch: `float32 [9 series][2 values][bins]`. The values are the SM clock (MHz) and the probe FFMA rate.
 - The host writes one JSON row for each launch: the config, the phase times, the batch and work counts, the energy-counter power, and the NVML samples.
 - The analysis uses windows in ms after a phase starts. For each GPU, it calculates the median over all launches of one config. Each table cell shows the median over GPUs, with [min, max].
