@@ -1,4 +1,4 @@
-"""Config sets for build/lm (and build/ridge/ridge for the ridge_* sets): python3 harness/configs.py -> cfg/<set>_r<rank>.txt (rank 0..3, one file per GPU).
+"""Config sets for build/lm (build/lq for the q* sets, build/ridge/ridge for the ridge_* sets): python3 harness/configs.py -> cfg/<set>_r<rank>.txt (rank 0..3, one file per GPU).
 
 Each line is one lm launch (key=val). lm idles reset_s = 2 s before each launch and drops the row if NVML 0x4 is set.
 The ridge_* sets are different: build/ridge/ridge idles pre_idle_ms = 300 ms before each launch and keeps all rows
@@ -112,6 +112,144 @@ def wb(seed):
 # e1s: one 1.2 s burst after reset at n = 104..148 (does anything change after the ~400 ms second step, and does it depend on n?).
 def e1s(seed):
     return rounds([PAIR(f'name=e1s n={n} T=1200 pat=G50,H1200,G500 gap=sparse') for n in (104, 112, 120, 136, 148)], 3, seed)
+
+
+# ---------------- ablations (jobs 24633-24636, 24672, 24801-24803). n values are multiples of 8 (green contexts round up).
+WIN3 = 'nomerge=1 pat=G50,H40,H360,H800,G300'     # one 1.2 s burst, MMA counted per window 0-40 / 40-400 / 400-1200 ms
+LX = lambda x: f'{x}20,G0.001,{x}30,G0.001,{x}50'   # light work in windows 0-20 / 20-50 / 50-100 ms (1 us gaps keep them apart)
+
+# G0: probe overhead. (a) ruler mode only: hr = all / tracer / none. (b) tracer FFMA in the gap beside light work: gap = sparse / quiet.
+# (c) ring sampling interval at hr=none.
+def g0(seed):
+    it = [PAIR(f'name=g0a hr={hr} n={n} {WIN3} gap=sparse') for n in (148, 112) for hr in ('all', 'tracer', 'none')]
+    it += [f'name=g0b X={x} gap={gp} n=148 pat=G50,H500,{LX(x)},G200 data=urand' for x in ('S', 'L', 'C') for gp in ('sparse', 'quiet')]
+    it += [f'name=g0c ring_us={ru} hr=none n=148 pat=G50,H500,G300 gap=sparse data=urand' for ru in (50, 500)]
+    return rounds(it, 4, seed)
+
+# G1 k: kappa per window. Knob: n.
+def k(seed):
+    return rounds([PAIR(f'name=k n={n} {WIN3} gap=sparse') for n in (96, 104, 112, 120, 128, 136, 144, 148)], 4, seed)
+
+# G2a: single burst of T ms, then 150 ms traced idle (t2a) or FFMA on all SMs (t2f). Knob: T. G2b: 10 x (H30, gap g). Knob: g.
+def t2(seed):
+    it = []
+    for n in (148, 112):
+        for T in (20, 25, 30, 35, 40, 45, 50, 60, 100):
+            it.append(PAIR(f'name=t2a n={n} T={T} pat=G50,H{T},G150 gap=sparse'))
+            it.append(f'name=t2f n={n} T={T} pat=G50,H{T},F150 gap=sparse data=urand')
+        it.append(f'name=t2fref n={n} T=0 pat=G50,F150 gap=sparse data=urand')
+    for g in (5, 10, 20, 50): it.append(PAIR(f'name=t2b g={g} n=148 pat=G50,10xH30:G{g},G300 gap=sparse'))
+    it.append(PAIR('name=t2b g=0 n=148 pat=G50,H300,G300 gap=sparse'))
+    return rounds(it, 4, seed)
+
+# G3: s-model sweep. Burst B ms (the knob: it sets the clock), then 100 ms of one light kind on all SMs; B=0 = rested reference;
+# zero-data burst = no clock cut (control). gap=quiet: no probe FFMA beside the light work (clock from clock64 in the ring).
+def s3(seed):
+    it = []
+    for x in ('F', 'S', 'T', 'L', 'P', 'C'):
+        for B in (500, 100, 30): it.append(f'name=s3 X={x} B={B} n=148 pat=G50,H{B},{LX(x)},G200 gap=quiet data=urand')
+        it.append(f'name=s3 X={x} B=500 n=148 pat=G50,H500,{LX(x)},G200 gap=quiet data=zero')
+        it.append(f'name=s3 X={x} B=0 n=148 pat=G50,{LX(x)},G200 gap=quiet data=urand')
+    return rounds(it, 4, seed)
+
+# G4 (build/lq): fixed work, schedule is the knob. HQ = MMA batches per SM (~600 ms at 1852 MHz), CQ = copy MB per SM (~300 ms rested).
+# Calibrate HQ and CQ in the smoke job before job B. hr=none: no probe (clock from clock64 at phase edges); hr=all arms = G0 cross-check.
+HQ, CQ = 135600, 11350
+def q4(seed):
+    arms = {'A': f'Hq{HQ},Cq{CQ}', 'B40': f'15xHq{HQ // 15}:Cq{CQ / 15:.3f}', 'B20': f'30xHq{HQ // 30}:Cq{CQ / 30:.3f}',
+            'B80': f'8xHq{HQ // 8}:Cq{CQ / 8:.3f}', 'D40': f'15xHq{HQ // 15}:G20,Cq{CQ}'}
+    it = [PAIR(f'name=q4 arm={a} hr=none pat={p}') for a, p in arms.items()]
+    it += [PAIR(f'name=q4 arm={a} hr=all pat={arms[a]}') for a in ('A', 'B40')]
+    return rounds(it, 6, seed)
+
+# Scheduling trade-off (build/lq, follow-up to G4). Same total work as G4: POOL = HQ x 148 MMA batches and CQ x 148 MB copy.
+# qd: why are chunked copies slow even with zero data? Copy work fixed (15 chunks of CQ/15), knob = what sits between the chunks:
+#   nothing (G0.001), idle 1 / 5 / 20 ms, MMA for ~5 / ~20 ms. Reference C1 = one long copy.
+#   Prediction (written before the run): extra time per chunk grows with the gap length (memory side slows when idle),
+#   near 0 for G0.001; MMA gaps act like idle gaps of the same length.
+# qt: schedules of the same pooled work. Knob = schedule. A/Ap = all heavy then all copy (per-SM quota / shared pool),
+#   Ac = copy first, B10/B20 = 60/30 chunks of (~10/~20 ms heavy, copy), S<n> = n SMs start on heavy, 148-n on copy,
+#   both drain the shared pools (so the split balances itself). n is exact (block groups, no green-context rounding).
+#   Prediction: S arms beat A with urand AND zero (overlap, not a cap effect); best n in 112-136; cap-attributable part
+#   (urand gain / zero gain) small; B10 not better than B20 (copy gaps do not reset the limiter, G4); Ac within 1 % of A.
+POOL = f'pool={HQ * 148}:{CQ * 148}'
+def qd(seed):
+    c = f'{CQ / 15:.3f}'
+    arms = {'C1': f'Cq{CQ}', 'CG0': f'15xCq{c}:G0.001', 'CG1': f'15xCq{c}:G1', 'CG5': f'15xCq{c}:G5', 'CG20': f'15xCq{c}:G20',
+            'CH5': f'15xCq{c}:Hq{HQ // 120}', 'CH20': f'15xCq{c}:Hq{HQ // 30}'}
+    return rounds([PAIR(f'name=qd arm={a} hr=none pat={p}') for a, p in arms.items()], 5, seed)
+def qt(seed):
+    arms = {'A': f'pat=Hq{HQ},Cq{CQ}', 'Ap': f'{POOL} pat=Hp,Cp', 'Ac': f'{POOL} pat=Cp,Hp',
+            'B10': f'pat=60xHq{HQ // 60}:Cq{CQ / 60:.3f}', 'B20': f'pat=30xHq{HQ // 30}:Cq{CQ / 30:.3f}'}
+    for n in (96, 112, 128, 136, 144): arms[f'S{n}'] = f'{POOL} nh={n} pat=Hp,Cp patb=Cp,Hp'
+    return rounds([PAIR(f'name=qt arm={a} hr=none {p}') for a, p in arms.items()], 5, seed)
+def qz(seed):
+    return rounds([PAIR(f'name=qz arm=Ap hr=none pool={HQ * 148 // 6}:{CQ * 148 // 6} pat=Hp,Cp'),
+                   PAIR(f'name=qz arm=S128 hr=none pool={HQ * 148 // 6}:{CQ * 148 // 6} nh=128 pat=Hp,Cp patb=Cp,Hp'),
+                   PAIR(f'name=qz arm=A hr=none pat=Hq{HQ // 6},Cq{CQ / 6:.3f}'), PAIR(f'name=qz arm=CG5 hr=none pat=5xCq{CQ / 15:.3f}:G5')], 1, seed)
+
+
+# Clock levers (build/lq, PLAN: ~/.claude/plans/resilient-whistling-honey.md). Knob = schedule of the same work; urand/zero pairs.
+# Light quotas of ~100 ms on a rested GPU: C100 (copy MB per SM), F100 (FFMA units per SM), P100 (chase hops per SM).
+# F100 / P100 come from the smoke job qcs (calibration). X pools for qk = ~300 ms of X on 148 rested SMs.
+# qo: order after a burst. HCF = copy in the slow ~100 ms after the burst, FFMA after; HFC = FFMA in the slow time.
+#   O1 = one ~500 ms burst; O4 = four ~100 ms bursts; HPF / HFP = chase (s 0.60) in place of copy (dose check).
+# qk: SM split with a co-runner X in {P chase, F FFMA, C copy}: Ap-X sequential, S112-X / S128-X split, shared pools.
+# Predictions (reference only, written before the run; do not let them steer the analysis):
+#   Q1 O1 HCF beats HFC by ~6 ms (~0.8 %), possibly below the 1 % claim limit. Q2 O4 HCF beats HFC by 1-3 % (urand), < 0.3 % (zero).
+#   Q3 O4 HPF gain over HFP ~ half the O4 HCF gain. Q4 S112-P cap-attributable part > +1 % on all boards.
+#   Q5 S112-F cap part below S112-P. Q6 S112-C cap part negative, as qt (-2.7 to -3.7 %).
+C100, F100, P100 = 4819.0, 524500, 1336000   # ~100 ms each on a rested GPU (qcs, job 24801: Cq3783 78.5 ms, Fq600000 114.4 ms, Pq1200000 89.8 ms)
+def _cyc(n, hb, a, b): return ','.join(f'Hq{hb},{a},{b}' for _ in range(n))
+def qo(seed):
+    Cs, Fs, Ps = f'Cq{C100}', f'Fq{F100}', f'Pq{P100}'
+    arms = {'O1-HCF': _cyc(1, HQ * 5 // 6, Cs, Fs), 'O1-HFC': _cyc(1, HQ * 5 // 6, Fs, Cs),
+            'O4-HCF': _cyc(4, HQ // 6, Cs, Fs), 'O4-HFC': _cyc(4, HQ // 6, Fs, Cs),
+            'O4-HPF': _cyc(4, HQ // 6, Ps, Fs), 'O4-HFP': _cyc(4, HQ // 6, Fs, Ps)}
+    return rounds([PAIR(f'name=qo arm={a} hr=none pat={p}') for a, p in arms.items()], 5, seed)
+QK_POOL = {'P': f'pool={HQ * 148}:0:0:{3 * P100 * 148}', 'F': f'pool={HQ * 148}:0:{3 * F100 * 148}:0', 'C': POOL}
+def qk(seed):
+    it = []
+    for x, pl in QK_POOL.items():
+        it.append(PAIR(f'name=qk arm=Ap-{x} X={x} hr=none {pl} pat=Hp,{x}p'))
+        for n in (112, 128): it.append(PAIR(f'name=qk arm=S{n}-{x} X={x} hr=none {pl} nh={n} pat=Hp,{x}p patb={x}p,Hp'))
+    return rounds(it, 5, seed)
+def qn(seed):   # follow-up to qk (user request): n = 96, with Ap-X and S112-X again in the same job as references
+    it = []
+    for x, pl in QK_POOL.items():
+        it.append(PAIR(f'name=qn arm=Ap-{x} X={x} hr=none {pl} pat=Hp,{x}p'))
+        for n in (96, 112): it.append(PAIR(f'name=qn arm=S{n}-{x} X={x} hr=none {pl} nh={n} pat=Hp,{x}p patb={x}p,Hp'))
+    return rounds(it, 5, seed)
+def qcs(seed):   # smoke + calibration: light kinds alone (trial quotas), pool checks vs qt, one arm of qo and qk
+    it = [PAIR(f'name=qcs arm=F1 hr=none pat=Fq{F100}'), PAIR(f'name=qcs arm=P1 hr=none pat=Pq{P100}'), PAIR(f'name=qcs arm=C1 hr=none pat=Cq{C100}'),
+          PAIR(f'name=qcs arm=Ap hr=none {POOL} pat=Hp,Cp'), PAIR(f'name=qcs arm=S112 hr=none {POOL} nh=112 pat=Hp,Cp patb=Cp,Hp'),
+          PAIR(f'name=qcs arm=O4-HCF hr=none pat={_cyc(4, HQ // 6, f"Cq{C100}", f"Fq{F100}")}'),
+          PAIR(f'name=qcs arm=S112-P hr=none {QK_POOL["P"]} nh=112 pat=Hp,Pp patb=Pp,Hp'),
+          PAIR(f'name=qcs arm=Ap-F hr=none {QK_POOL["F"]} pat=Hp,Fp')]
+    return rounds(it, 1, seed)
+
+# Smoke (1 GPU, one round): new light kinds rested (ceilings), hr=none, nomerge windows; lq quota phases (small).
+def sm(seed):
+    it = [f'name=sm X={x} n=148 pat=G50,{x}200,G50 gap=quiet data=urand' for x in ('F', 'S', 'T', 'L', 'P', 'C')]
+    it += [PAIR(f'name=sm hr={hr} n=148 {WIN3} gap=sparse') for hr in ('all', 'none')]
+    it += [PAIR('name=sm n=104 nomerge=1 pat=G50,H20,H20,H20,G100 gap=sparse')]
+    return rounds(it, 1, seed)
+def qs(seed):
+    return rounds([PAIR(f'name=qs arm=A hr=none pat=Hq{HQ // 6},Cq{CQ / 6:.3f}'), PAIR(f'name=qs arm=B hr=none pat=5xHq{HQ // 30}:Cq{CQ / 30:.3f}'),
+                   'name=qs arm=G hr=all pat=Hq2000,G10,Cq100 data=urand'], 1, seed)
+
+
+# HM: does HBM bandwidth follow the SM clock? (user request; clock locking is not permitted, so the cap is the lever.)
+# int: H300 then 10 slices of light kind X (4 ms) each after an H30 burst. urand cuts the SM clock in the slices, zero does not (control).
+# rest: the same slices after gaps (no burst at all). long: H1500 then C40 (HBM clock under a long cut). Copy total 40 ms (DRAM-bound part).
+# lm logs NVML_CLOCK_MEM (nv_memmhz) at 1 ms in all rows.
+def hm(seed):
+    it = []
+    for x in ('C', 'F', 'P'):
+        it.append(PAIR(f'name=hm arm=int X={x} n=148 pat=G50,H300,10x{x}4:H30,G100 gap=quiet'))
+        it.append(f'name=hm arm=rest X={x} n=148 pat=G50,G300,10x{x}4:G30,G100 gap=quiet data=urand')
+    it.append(PAIR('name=hm arm=long X=C n=148 pat=G50,H1500,C40,G200 gap=quiet'))
+    return rounds(it, 5, seed)
 
 
 # dom2: every even SM (one per 2-SM pair), so no SM list taken from one board's map; run on every board (ranks 0-7).
@@ -451,7 +589,10 @@ def below_rrzb(seed): return [l for l in _rrz('below_rrz', '')][::-1]
 
 
 SETS = {'p1': (p1, 10), 'p2': (p2, 20), 'p3': (p3, 30), 'l1': (l1, 40), 'l3': (l3, 50),
-        'rul': (rul, 70), 'wa': (wa, 80), 'wb': (wb, 90), 'e1s': (e1s, 100), 'dom2': (dom2, 0),
+        'rul': (rul, 70), 'wa': (wa, 80), 'wb': (wb, 90), 'e1s': (e1s, 100),
+        'g0': (g0, 110), 'k': (k, 120), 't2': (t2, 140), 's3': (s3, 150), 'q4': (q4, 160), 'sm': (sm, 180), 'qs': (qs, 190),
+        'qd': (qd, 210), 'qt': (qt, 220), 'qz': (qz, 230), 'qo': (qo, 280), 'qk': (qk, 290), 'qcs': (qcs, 300), 'qn': (qn, 310),
+        'hm': (hm, 320), 'dom2': (dom2, 0),
         'domx': (domx, 0), 'cdx': (cdx, 260), 'cds': (cds, 270),
         'ridge_smoke': (ridge_smoke, 450), 'ridge_arms': (ridge_arms, 470), 'ridge_loop': (ridge_loop, 480),
         'ridge_high': (ridge_high, 490), 'below_smoke': (below_smoke, 500), 'below_n': (below_n, 510),
@@ -467,6 +608,6 @@ SETS = {'p1': (p1, 10), 'p2': (p2, 20), 'p3': (p3, 30), 'l1': (l1, 40), 'l3': (l
 if __name__ == '__main__':
     os.makedirs(D, exist_ok=True)
     for name, (fn, s0) in SETS.items():
-        for r in range(8 if name.startswith(('dom', 'cd')) else 4):
+        for r in range(8 if name.startswith(('dom', 'cd', 'qo', 'qk', 'qcs', 'qn')) else 4):
             open(f'{D}/{name}_r{r}.txt', 'w').write('\n'.join(fn(s0 + r)) + '\n')
         print(f'{name:11s} {sum(1 for _ in open(f"{D}/{name}_r0.txt")):4d} launches per GPU')
