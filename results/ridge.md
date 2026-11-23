@@ -10,6 +10,9 @@ farther below its theoretical maximum than the speed at other I? (Question 4 in 
 - Harness: sets ridge_smoke, ridge_arms, ridge_loop, ridge_high (`harness/configs.py`). Our jobs: ridge_smoke 25044,
   ridge_arms and ridge_loop 25045, ridge_high 25049.
 - History of the first kernel of this study (removed): `results/ridge_baseline.md`.
+- Rerun (2026-11-23): `results/ridge_one.md` repeats the opt curve (I = 128-2048, pure MMA) and the n = 96 zero rows in
+  one job (25160, boards 1B, 52, 61). The blog uses those values. The tables here are from jobs 25045 / 25049 (boards 52,
+  61, 9D). On boards 52 and 61 the two jobs agree within 0.6 %; the medians differ by up to 3.2 % because the third board differs.
 
 ## Test conditions
 

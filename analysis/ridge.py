@@ -192,16 +192,20 @@ FIELDS = ('A_main', 'mhz_true', 'P_W', 'share4')
 def curve(dirs=None, jb=None):
     """The opt curve at n = 148: ridge_arms for I = 128-512 (arm opt), ridge_high for I = 640-2048 (arm opt) and I = inf (arm naive: at
     I = inf there is no TMA stream). Each set uses its own anchors (zero data, naive, same board).
+    RIDGE_SET=one: all I from set ridge_one (files ridge_one_a, ridge_one_b; one job, harness/configs.py).
     Returns {(I, data): {field: [per-board median over rounds]}} with extra fields R (= min(I BW, P)), share (% of R),
     rowclk (% of min(I BW, 148 x 8192 x f)); and {'BW': [...], 'P': [...]} (ridge_arms anchors, per board).
     dirs, jb: as in load()."""
     out = collections.defaultdict(lambda: collections.defaultdict(list)); anc_out = {'BW': [], 'P': []}
-    for kind, Is in (('ridge_arms', ('128', '192', '256', '320', '384', '512')), ('ridge_high', ('640', '768', '1024', '1536', '2048', 'inf'))):
-        g, _ = load([kind], dirs, jb); anc = anchors(g)
+    src = ((('ridge_arms',), ('128', '192', '256', '320', '384', '512')), (('ridge_high',), ('640', '768', '1024', '1536', '2048', 'inf')))
+    if os.environ.get('RIDGE_SET') == 'one':   # set ridge_one (one job for all I): files ridge_one_a and ridge_one_b
+        src = ((('ridge_one_a', 'ridge_one_b'), ('128', '192', '256', '320', '384', '512', '640', '768', '1024', '1536', '2048', 'inf')),)
+    for kinds, Is in src:
+        g, _ = load(list(kinds), dirs, jb); anc = anchors(g)
         for b in sorted({k[0] for k in g}):
             if (b, 148) not in anc: continue
             bw, P = anc[(b, 148)]
-            if kind == 'ridge_arms': anc_out['BW'].append(bw); anc_out['P'].append(P)
+            if kinds[0] != 'ridge_high': anc_out['BW'].append(bw); anc_out['P'].append(P)
             for I in Is:
                 for d in ('urand', 'zero'):
                     r = get(g, b, 'naive' if I == 'inf' else 'opt', I, d, 148)
@@ -219,8 +223,9 @@ def curve(dirs=None, jb=None):
 def curve_table():
     c, anc = curve()
     Is = [I for I in ('128', '192', '256', '320', '384', '512', '640', '768', '1024', '1536', '2048', 'inf') if (I, 'urand') in c]
-    print('# Ridge curve: opt, n = 148 (ridge_arms: I = 128-512, ridge_high: I = 640-2048, inf)\n')
-    print(f'Anchors (ridge_arms, zero data): BW {agg(anc["BW"])} TB/s, P {agg(anc["P"])} TFLOP/s, ridge P / BW = '
+    one = os.environ.get('RIDGE_SET') == 'one'
+    print('# Ridge curve: opt, n = 148 ' + ('(set ridge_one: all I, one job)\n' if one else '(ridge_arms: I = 128-512, ridge_high: I = 640-2048, inf)\n'))
+    print(f'Anchors ({"ridge_one" if one else "ridge_arms"}, zero data): BW {agg(anc["BW"])} TB/s, P {agg(anc["P"])} TFLOP/s, ridge P / BW = '
           f'{np.median(anc["P"]) / np.median(anc["BW"]):.0f}\n')
     rows = [(f'{lab}, {d}', [agg(c[(I, d)][f]) for I in Is]) for d in ('urand', 'zero')
             for lab, f in (('TFLOP/s', 'A_main'), ('% of R = min(I BW, P)', 'share'), ('% of the roofline at the row clock', 'rowclk'),

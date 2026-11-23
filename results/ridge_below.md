@@ -4,6 +4,11 @@ Question: at I = 128 and 192 (below the ridge, I = 304) the ridge kernel (`kerne
 SMs, urand data) gets only 84-85 % of the roofline at its measured SM clock (`results/ridge.md`, Outcome point 5).
 At I >= 256 it gets 99.7-100 %. What limits the rate below the ridge, and how does the loss depend on the SM clock?
 
+Rerun (2026-11-23): `results/ridge_one.md` (job 25160) repeats np = 1 (`ridge.cu`) and np = 2 (`bx_mp.cu`) at I = 128-512
+in one job with the ridge curve. Result there: np = 2 gets 99.4 % / 100.0 % of the roofline at the row clock (I = 128 / 192),
+the rate rises 6.4 % / 2.3 %, and the clock falls 1163 to 713 MHz / 1040 to 887 MHz. At I = 256-512 np = 2 is 0.7-1.3 %
+slower (random data). The blog uses those values; the numbers below are from jobs 25154 / 25155.
+
 ## Answer
 
 1. **The loss comes from the single producer thread of the kernel.** Thread 0 issues one 16 KB TMA tile each
