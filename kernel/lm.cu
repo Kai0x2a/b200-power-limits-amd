@@ -310,8 +310,8 @@ int main() {
     const u64 e1 = nv.energy_mj(); const double he1 = now_s();
     const double h1 = h0 + p.total_ns * 1e-9;
     // NVML per sample inside [h0 - 50 ms, h1 + 50 ms], time relative to t0 in ms
-    std::vector<double> nt; std::vector<unsigned> nmhz, nmw, ntemp, nrsn;
-    { std::lock_guard<std::mutex> l(nv.mu); for (auto& x : nv.s) if (x.t >= h0 - 0.05 && x.t <= h1 + 0.05) { nt.push_back((x.t - h0) * 1e3); nmhz.push_back(x.mhz); nmw.push_back(x.mw / 1000); ntemp.push_back(x.temp); nrsn.push_back((unsigned)x.reasons); } }
+    std::vector<double> nt; std::vector<unsigned> nmhz, nmw, ntemp, nrsn, nmem;
+    { std::lock_guard<std::mutex> l(nv.mu); for (auto& x : nv.s) if (x.t >= h0 - 0.05 && x.t <= h1 + 0.05) { nt.push_back((x.t - h0) * 1e3); nmhz.push_back(x.mhz); nmw.push_back(x.mw / 1000); ntemp.push_back(x.temp); nrsn.push_back((unsigned)x.reasons); nmem.push_back(x.memmhz); } }
     auto sm = nv.summary(h0, h1);
     // device data
     std::vector<unsigned> rc(nA); CK(cudaMemcpy(rc.data(), d_rc, nA * 4, cudaMemcpyDeviceToHost));
@@ -378,7 +378,7 @@ int main() {
     { std::string ms = ",\"m_batches_sm\":["; for (size_t i = 0; i < smb.size(); i++) { char q[48]; snprintf(q, sizeof q, "%s[%d,%.0f]", i ? "," : "", smb[i].first, smb[i].second); ms += q; } out += ms + "]"; }
     out += ",\"ph_edge0_us\":" + jarr(pe0, "%.1f") + ",\"ph_edge1_us\":" + jarr(pe1, "%.1f");
     out += ",\"tracer_sm\":" + jarr(trsm, "%d") + ",\"sm_a\":" + jarr(pp.smA, "%d") + ",\"nomerge\":" + std::to_string((int)c.d("nomerge", 0)) + ",\"tcols\":" + std::to_string(p.tcols);
-    out += ",\"nv_t_ms\":" + jarr(nt, "%.2f") + ",\"nv_mhz\":" + jarr(nmhz, "%u") + ",\"nv_w\":" + jarr(nmw, "%u") + ",\"nv_temp\":" + jarr(ntemp, "%u") + ",\"nv_rsn\":" + jarr(nrsn, "%u");
+    out += ",\"nv_t_ms\":" + jarr(nt, "%.2f") + ",\"nv_mhz\":" + jarr(nmhz, "%u") + ",\"nv_w\":" + jarr(nmw, "%u") + ",\"nv_temp\":" + jarr(ntemp, "%u") + ",\"nv_rsn\":" + jarr(nrsn, "%u") + ",\"nv_memmhz\":" + jarr(nmem, "%u");
     out += "}";
     puts(out.c_str()); fflush(stdout); idx++;
   }

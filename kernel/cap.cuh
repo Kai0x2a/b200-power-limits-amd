@@ -105,14 +105,14 @@ __global__ void probe_k(volatile int* busy, volatile int* stop, volatile u64* ws
 }
 
 // ---------------- NVML sampler (1 ms): power, SM clock, reasons, temperature
-struct Sample { double t; unsigned mhz, mw, temp; unsigned long long reasons; };
+struct Sample { double t; unsigned mhz, mw, temp; unsigned long long reasons; unsigned memmhz; };   // memmhz: NVML_CLOCK_MEM (HBM clock)
 struct Nvml {
   nvmlDevice_t d{}; std::vector<Sample> s; std::mutex mu; std::atomic<bool> run{true}; std::thread th;
   static double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
   void start(nvmlDevice_t dev, int period_us = 1000) {
     d = dev; th = std::thread([this, period_us] {
       while (run) { Sample x{}; x.t = now();
-        nvmlDeviceGetClockInfo(d, NVML_CLOCK_SM, &x.mhz); nvmlDeviceGetCurrentClocksEventReasons(d, &x.reasons);
+        nvmlDeviceGetClockInfo(d, NVML_CLOCK_SM, &x.mhz); nvmlDeviceGetClockInfo(d, NVML_CLOCK_MEM, &x.memmhz); nvmlDeviceGetCurrentClocksEventReasons(d, &x.reasons);
         nvmlDeviceGetPowerUsage(d, &x.mw); nvmlDeviceGetTemperature(d, NVML_TEMPERATURE_GPU, &x.temp);
         { std::lock_guard<std::mutex> l(mu); s.push_back(x); if (s.size() > 400000) s.erase(s.begin(), s.begin() + 200000); }
         std::this_thread::sleep_for(std::chrono::microseconds(period_us)); } });
