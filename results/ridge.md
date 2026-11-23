@@ -129,7 +129,11 @@ of `P_W` (see "What the columns measure"); the 1 s NVML average was 994-1002 W i
    I BW = 1413), so the rate is 84.0 % of the tensor peak and 73.2 % of I BW. The tensor time (256 and 384 cycles per
    tile) and the loop alone are below the measured 450-457 cycles per tile, and the HBM time at 1160 MHz (I = 128) is
    about 382 cycles. A TMA-only stream with urand keeps 7.36 TB/s, but at about 1950 MHz, not at 1000-1160 MHz.
-   The source of the 15 % gap is not measured.
+   The gap is the issue rate of the single producer thread of `ridge.cu`: one 16 KB tile each 430-440 SM cycles,
+   fixed in SM cycles (`results/ridge_below.md`). A study kernel with two producer threads (`kernel/ridge/bx_mp.cu`,
+   job 25154) gets 99.5 % (I = 128) and 99.9 % (I = 192) of the roofline at the row clock. Its rate rises only by
+   6.6 % and 1.8 %, because the cap lowers the clock (1161 to 710 MHz, 1029 to 883 MHz). At I >= 256 it is within
+   1 % of `ridge.cu`, so points 2-4 do not change.
 6. **Zero data is not an uncapped reference at n = 148.** With zero data opt is also capped at I = 256-384 (share4 = 1,
    1636-1802 MHz). So the reference for the cap loss is R (or zero data on 96 SMs), not zero data on 148 SMs.
    Cap loss 1 - urand / zero (n = 148): 15.1, 26.6, 35.5, 35.4, 35.9, 33.4 % at I = 128-512.
@@ -163,7 +167,9 @@ the same SASS as before this change.
 
 ## Not settled
 
-- The source of the gap below the ridge (point 5).
+- Below the ridge (point 5) the cause is found, but `ridge.cu` itself is not changed: its numbers at I = 128-192 are
+  those of a kernel with one producer thread. A second limit of about 200 cycles per tile with more producers is
+  not explained (`results/ridge_below.md`).
 - Only one tile shape (M128 N256 K16, 12 slots, 1 CTA per SM). The numerical result is not checked (accumulators not read).
 - 3 boards.
 

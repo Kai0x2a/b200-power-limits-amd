@@ -4,7 +4,9 @@ Each line is one lm launch (key=val). lm idles reset_s = 2 s before each launch 
 The ridge_* sets are different: build/ridge/ridge idles pre_idle_ms = 300 ms before each launch and keeps all rows
 (also the rows with 0x4; the row has share4).
 Pairs (data=urand, data=zero) stay adjacent. Rounds alternate order (ABAB): odd rounds reverse the item order and the order
-inside each pair. A seed per (set, rank) also shuffles the items inside each round. The seeds reproduce the runs in results/."""
+inside each pair. A seed per (set, rank) also shuffles the items inside each round. The seeds reproduce the runs in results/.
+A seed only orders the rows of its own set, so two sets may share seed values (the below* sets 500-550 share them with the
+fp8 sets of PR #3); the value of a set that already ran is never changed."""
 import os, random
 
 D = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'cfg')
@@ -175,12 +177,270 @@ def ridge_high(seed):   # above the ridge: opt at I = 512-2048 and inf (urand/ze
     it += [PAIR(f'name=ridge_high arm=naive I={I} {RIDGE_BASE}') for I in (0, 'inf')]
     return rounds(it, 2, seed)
 
+# Below the ridge (results/ridge_below.md): what limits opt at I = 128-192. Existing rows give a floor of about 440-457
+# SM cycles per 16 KB tile at 1016-1847 MHz (n = 96 and 148), also for the TMA-only stream at n = 96.
+# below_n (build/ridge/ridge, no code change): SM-count sweep. With zero data there is no cap, so the clock is fixed and n
+# sets only the HBM load (and so the HBM latency). Latency-bound ring: cycles per tile fall well below 440 at small n.
+# Per-SM throughput limit: flat cycles per tile at small n.
+# Predictions (reference only): opt I = 128/192 zero at n <= 96: 430-460 cycles per tile; n = 148: the HBM share (~608).
+# naive I = 0 zero at n <= 64: 420-440 cycles. urand rows at n <= 64: no cap (share4 = 0), the same cycles as zero.
+BELOW_N = (8, 16, 32, 48, 64, 96, 128, 148)
+def below_smoke(seed):   # smoke for below_n: the same build and row shapes at n = 32 and 96
+    it = [f'name=below_smoke arm=naive I=0 {RIDGE_BASE.replace("n=148", f"n={n}")} data=zero' for n in (32, 96)]
+    it += [f'name=below_smoke arm=opt I=128 {RIDGE_BASE.replace("n=148", f"n={n}")} data={d}' for n in (32, 96) for d in ('zero', 'urand')]
+    return rounds(it, 2, seed)
+def below_n(seed):
+    it = []
+    for n in BELOW_N:
+        b = RIDGE_BASE.replace('n=148', f'n={n}')
+        it += [f'name=below_n arm=naive I=0 {b} data=zero'] + [f'name=below_n arm=opt I={I} {b} data=zero' for I in (128, 192)]
+        if n in (32, 64, 96, 148):
+            it += [f'name=below_n arm=naive I=0 {b} data=urand'] + [f'name=below_n arm=opt I={I} {b} data=urand' for I in (128, 192)]
+    return rounds(it, 2, seed)
+# Phase B (build/ridge_below/below, kernel/ridge/below.cu; run.sh maps belowb* to it). pv = producer variant (0 = the
+# ridge.cu producer, 1 = PT stop test once per 16 tiles, 2 = PH two 8 KB TMA boxes per slot, 3 = P1D one 1-D 16 KB bulk
+# copy). h = heater SMs (MMA only, no HBM), hdata = their smem data. The stream SMs (n) count; the heater does not.
+# A/B: below_ab (build/ridge/ridge) and the belowb ab rows (build/ridge_below/below, pv = 0, h = 0) have the same keys
+# and run on the same boards in the same job. They must agree within 1 % before the other belowb rows are used.
+# Predictions (reference only): A/B within 0.5 %. Heater: urand h = 116 lowers the clock to about 1550-1700 MHz; the
+# cycles per tile of the n = 32 stream stay within 3 % of h = 0 (the ns per tile rise as 1 / f). zero heater: 1847 MHz,
+# the same cycles as h = 0. Producer: PT within 2 % of P0; PH the same or worse; P1D changes the floor the most (sign
+# unknown). At n = 148 urand the variants move the rate by the same fraction as their floor change.
+# Added after belowb_smoke (job 25133): pv = 4, 5, 6 = D6, D3, D1 (at most 6, 3, 1 loads in flight; ring and MMA side
+# unchanged). Predictions (reference only): a throughput floor gives D6 = P0 and D1 = the load latency (about 1500-2000
+# cycles, 0.8-1.1 us at 1847 MHz); a latency-bound ring gives D6 = 2 x P0.
+BELOWB_AB = [(a, I) for a, I in (('naive', 0), ('opt', 128), ('opt', 192), ('opt', 256), ('opt', 512), ('naive', 'inf'))]
+STREAMS = (('naive', 0), ('opt', 128), ('opt', 192))
+def below_ab(seed):   # A/B reference rows on build/ridge/ridge
+    return rounds([PAIR(f'name=below_ab arm={a} I={I} {RIDGE_BASE}') for a, I in BELOWB_AB], 2, seed)
+def belowb_smoke(seed):   # one row of each new feature, 1 round
+    b32 = RIDGE_BASE.replace('n=148', 'n=32')
+    it = [f'name=belowb_smoke arm=opt I=128 pv={v} {b32} data=zero' for v in (0, 1, 2, 3)]
+    it += [f'name=belowb_smoke arm=naive I=0 pv=3 {b32} data=zero']
+    it += [f'name=belowb_smoke arm=opt I=128 h=116 hdata={d} {b32} data=zero' for d in ('zero', 'urand')]
+    it += [f'name=belowb_smoke arm=naive I=inf {RIDGE_BASE} data=zero', f'name=belowb_smoke arm=opt I=128 {RIDGE_BASE} data=urand']
+    return rounds(it, 1, seed)
+def belowb(seed):
+    it = [PAIR(f'name=belowb_ab arm={a} I={I} {RIDGE_BASE}') for a, I in BELOWB_AB]
+    b32 = RIDGE_BASE.replace('n=148', 'n=32')
+    for a, I in STREAMS:
+        it += [f'name=belowb_heat arm={a} I={I} h=0 {b32} data=zero']
+        it += [f'name=belowb_heat arm={a} I={I} h={h} hdata={d} {b32} data=zero' for h in (58, 116) for d in ('zero', 'urand')]
+        it += [f'name=belowb_heat arm={a} I={I} h=116 hdata=urand {b32} data=urand']
+        it += [f'name=belowb_prod arm={a} I={I} pv={v} {base} data={d}' for v in (0, 1, 2, 3, 4, 5, 6) for base, d in ((b32, 'zero'), (RIDGE_BASE, 'urand'))]
+    return rounds(it, 2, seed)
+def belowbd_smoke(seed):   # smoke for the D variants (pv = 4-6), 1 round
+    b32 = RIDGE_BASE.replace('n=148', 'n=32')
+    return rounds([f'name=belowbd_smoke arm={a} I={I} pv={v} {b32} data=zero' for a, I in (('naive', 0), ('opt', 128)) for v in (4, 5, 6)], 1, seed)
+# Phase C of results/ridge_below.md (kernel/ridge/bx_<tag>.cu, run.sh maps set bx<tag>_* to build/ridge_bx/<tag> and
+# bx*_ref* to build/ridge_below/below for the A/B rows). Each tag has its own seed range (ring 600-649, ts 650-699,
+# box 700-749, mp 750-799; the mp ridge follow-up uses 775-793).
+B32 = RIDGE_BASE.replace('n=148', 'n=32')
+# --- phase C, tag ring: kernel/ridge/bx_ring.cu, results/ridge_below_ring.md ---
+# Experiment 'ring' (phase C of results/ridge_below.md): ring-size sweep. build/ridge_bx/ring = kernel/ridge/bx_ring.cu
+# (below.cu with the ring size S as a template parameter, config key s= in {1, 2, 3, 4, 6, 8, 12}; default 12; pv = 0 only).
+# opt needs an even S (C2 pairs slots): for s = 1, 3 the arm is KL (K + L, one commit per tile). KL is also run at s = 2, 4
+# (I = 128) as a bridge to the opt rows. Seeds 600-649 (smoke 600, main 610, ref 620; +rank 0..3).
+# Conditions: (a) n = 32 zero data, no cap, ~1849/1965 MHz. (b) n = 32 stream urand + h = 116 heater hdata = urand (~1450-1550 MHz).
+# (c) n = 148 urand (the power cap; ~1160 MHz for opt I = 128). Rows: naive I = 0 and opt I = 128 in (a), (b), (c); opt I = 192
+# only in (c). Names: bxring_a / bxring_b / bxring_c; A/B: bxring_ab (this binary, s = 12) against bxring_ref (set bxring_ref,
+# build/ridge_below/below, pv = 0), same keys, n = 148, urand and zero.
+# Predictions (reference only): cycles per tile = max(T_floor, L / S). T_floor ~430 naive, ~440 opt; L ~ 1300 cycles unloaded
+# (700 ns); under load L larger. Knee near S = 3: S = 1 ~ 1300+, S = 2 ~ 650+, S = 3 ~ 440-500, S >= 4 flat at the floor.
+# (b) at the lower clock: L in ns is the same, so L in cycles falls ~25 %. (c): flat at ~451 for S >= 6.
+SARMS = (1, 2, 3, 4, 6, 8, 12)
+BHEAT = 'h=116 hdata=urand'
+
+def _ring_arm(s): return 'opt' if s % 2 == 0 else 'KL'   # arm for opt at ring size s
+
+def _ring_rows(nm, base, data, extra, io):
+    it = []
+    for s in SARMS:
+        it.append(f'name={nm} arm=naive I=0 s={s} {extra}{base} data={data}')
+        for I in io:
+            it.append(f'name={nm} arm={_ring_arm(s)} I={I} s={s} {extra}{base} data={data}')
+    return it
+
+def bxring(seed):
+    it = _ring_rows('bxring_a', B32, 'zero', '', (128,))
+    it += _ring_rows('bxring_b', B32, 'urand', BHEAT + ' ', (128,))
+    it += _ring_rows('bxring_c', RIDGE_BASE, 'urand', '', (128, 192))
+    for nm, base, data, extra in (('bxring_a', B32, 'zero', ''), ('bxring_b', B32, 'urand', BHEAT + ' '), ('bxring_c', RIDGE_BASE, 'urand', '')):
+        it += [f'name={nm} arm=KL I=128 s={s} {extra}{base} data={data}' for s in (2, 4)]   # bridge rows
+    for a, I in (('naive', 0), ('opt', 128), ('opt', 192)):
+        it += [PAIR(f'name=bxring_ab arm={a} I={I} s=12 pv=0 {RIDGE_BASE}')]
+    return rounds(it, 2, seed)
+
+def bxring_ref(seed):
+    return rounds([PAIR(f'name=bxring_ref arm={a} I={I} pv=0 {RIDGE_BASE}') for a, I in (('naive', 0), ('opt', 128), ('opt', 192))], 2, seed)
+
+def bxring_smoke(seed):
+    it = [f'name=bxring_smoke arm=naive I=0 s={s} {B32} data=zero' for s in (1, 3, 12)]
+    it += [f'name=bxring_smoke arm={_ring_arm(s)} I=128 s={s} {B32} data=zero' for s in (1, 2, 12)]
+    it += [f'name=bxring_smoke arm=opt I=128 s=4 {BHEAT} {B32} data=urand', f'name=bxring_smoke arm=opt I=192 s=2 {RIDGE_BASE} data=urand']
+    return rounds(it, 1, seed)
+# --- phase C, tag ts: kernel/ridge/bx_ts.cu, results/ridge_below_ts.md ---
+# Experiment ts (phase C of results/ridge_below.md): per-tile timestamps in kernel/ridge/bx_ts.cu (build/ridge_bx/ts).
+# Key ts=0|1. ts = 1 records clock64 at the producer iteration start (c1), after the empty wait (c2), after the TMA issue (c3),
+# and at the consumer full-wait return (c4) for 1 tile in 16 (first 4096 samples of the window per block), and the number
+# of loads in flight at each sampled issue. Seeds 650-699.
+# Rows: arms naive I=0 and opt I=128 (and opt I=192 at n=148 urand); (a) n=32 zero, (b) n=32 + h=116 urand heater (stream zero),
+# (c) n=148 urand (cap), (d) n=148 zero (HBM-bound). Each with ts=0 and ts=1 (adjacent pair). bxts_ref = the same ts=0 keys on
+# build/ridge_below/below (A/B, same job).
+# Predictions (reference only; written before the run, they do not steer the analysis):
+#  - ts=0 equals below.cu: SASS of the MMA and producer loops the same; A/B within 1 %; ts=1 costs < 2 % of the rate.
+#  - If the floor is a rate limit with a full ring: about 12 loads in flight at n=32, load time (c4 - c2) about 12 x 438 =
+#    5300 cycles, producer mostly in the empty wait (c2 - c1 about the whole iteration, issue cost small).
+#  - If loads in flight are far below 12 and the producer time is in the issue (c3 - c2), the limit is the issue path.
+#  - n=148 zero (HBM bound): load time longer than at n=32 (queueing at HBM), ring full.
+def _ts_rows(tag, ts):
+    out = []
+    for a, I in (('naive', 0), ('opt', 128)):
+        k = f'arm={a} I={I}'
+        for tail in (f'{B32} data=zero', f'{B32} h=116 hdata=urand data=zero', f'{RIDGE_BASE} data=urand', f'{RIDGE_BASE} data=zero'):
+            out.append(tuple(f'name={tag} {k} {tail} ts={t}' for t in ts))
+    out.append(tuple(f'name={tag} arm=opt I=192 {RIDGE_BASE} data=urand ts={t}' for t in ts))
+    return out
+def _ts_extra(tag):   # overhead check: a sparser sampling (1 in 256) at n = 32 zero
+    return [tuple(f'name={tag} arm={a} I={I} {B32} data=zero ts={t}' + (' tss=8' if t else '') for t in (0, 1)) for a, I in (('naive', 0), ('opt', 128))]
+def bxts_smoke(seed):   # 1 round, a few rows
+    it = [g for g in _ts_rows('bxts_smoke', (0, 1))][::2]
+    return rounds(it, 1, seed)
+def bxts(seed):
+    return rounds(_ts_rows('bxts', (0, 1)) + _ts_extra('bxts_s8'), 2, seed)
+def bxts_ref(seed):     # reference binary build/ridge_below/below (ignores ts), the ts=0 keys
+    return rounds([g[:1] for g in _ts_rows('bxts_ref', (0,))], 2, seed)
+# --- phase C, tag box: kernel/ridge/bx_box.cu, results/ridge_below_box.md ---
+# Phase C "box" (results/ridge_below_box.md; kernel/ridge/bx_box.cu -> build/ridge_bx/box): cost per TMA operation against cost per byte.
+# Keys: box=<rows> (TMA box rows 32/64/128/256; 16 KB slots hold 128/box boxes; 256 = one 32 KB slot, ring of 6),
+#       pf=1 (L2 prefetch of the same boxes, no bytes into the SM, I = 0 only), mc=1 (cluster pair, box 64, one multicast
+#       half-tile per CTA; n even). bxbox_ref rows run build/ridge_below/below (pv = 0) with the same keys (A/B in one job).
+# Predictions (reference only; written before the runs):
+#   Part 1: the previous PH row (box 64) gave +52-63 cycles per tile, so a (cycles per box) is about 60 and b about 370 at
+#     n = 32 zero (naive I = 0: 430 at box 128 -> about 490 at box 64, about 610 at box 32 (4 boxes), about 400 at box 256
+#     if b holds). The 32 KB box helps only a little per 16 KB (about -30 cycles). opt I = 128/192 follow, +8 cycles.
+#     n = 148 urand: the rate follows the floor only partly (the cap sets the clock); box 32 lower, box 256 slightly higher.
+#   Part 2: prefetch issue rate is much higher than one box per 430 cycles (about one box per 20-60 cycles), so the floor is
+#     in the data path into the SM. Requested bytes at n = 148 may exceed the HBM bandwidth (no back-pressure).
+#   Part 3: multicast halves the TMA ops per SM; I expect the floor per SM to fall by about one box cost (about 60 cycles)
+#     against box 64 without mc, to about the box 128 level.
+#   A/B: my binary at box = 128 within 1 % of the reference on every board (the SASS differs only in constant-bank offsets).
+BOXES = (32, 64, 128, 256)
+BXARMS = (('naive', 0), ('opt', 128), ('opt', 192))
+def bxbox_smoke(seed):
+    it = [f'name=bxbox_smoke arm=naive I=0 box={b} {B32} data=zero' for b in (32, 256)]
+    it += [f'name=bxbox_smoke arm=opt I=128 box=256 {B32} data=zero', f'name=bxbox_smoke arm=opt I=192 box=256 {B32} data=zero']
+    it += [f'name=bxbox_smoke arm=naive I=0 box=128 pf=1 {B32} data=zero', f'name=bxbox_smoke arm=naive I=0 box=64 mc=1 {B32} data=zero',
+           f'name=bxbox_smoke arm=opt I=128 box=64 mc=1 {B32} data=zero', f'name=bxbox_smoke arm=naive I=0 box=64 mc=1 {RIDGE_BASE} data=urand',
+           f'name=bxbox_smoke arm=naive I=0 box=128 pf=1 {RIDGE_BASE} data=zero']
+    return rounds(it, 1, seed)
+def bxbox(seed):   # box sweep: n = 32 zero (no cap) and n = 148 urand / zero
+    it = [f'name=bxbox arm={a} I={I} box={b} {B32} data=zero' for b in BOXES for a, I in BXARMS]
+    it += [PAIR(f'name=bxbox arm={a} I={I} box={b} {RIDGE_BASE}') for b in BOXES for a, I in BXARMS]
+    return rounds(it, 2, seed)
+def bxbox_pf(seed):   # L2 prefetch issue rate (naive I = 0 only; data does not move into the SM)
+    it = [f'name=bxbox_pf arm=naive I=0 box={b} pf=1 {RIDGE_BASE.replace("n=148", f"n={n}")} data=zero' for b in BOXES for n in (8, 32, 148)]
+    return rounds(it, 2, seed)
+def bxbox_mc(seed):   # multicast pair, box 64 (the non-mc box 64 rows are in bxbox)
+    it = [f'name=bxbox_mc arm={a} I={I} box=64 mc=1 {B32} data=zero' for a, I in BXARMS]
+    it += [PAIR(f'name=bxbox_mc arm={a} I={I} box=64 mc=1 {RIDGE_BASE}') for a, I in BXARMS]
+    return rounds(it, 2, seed)
+def bxbox_ref(seed):   # A/B: build/ridge_below/below pv = 0 against my binary at box = 128 (same keys, same boards)
+    it = [f'name=bxbox_ref arm={a} I={I} box=128 pv=0 {B32} data=zero' for a, I in BXARMS]
+    it += [PAIR(f'name=bxbox_ref arm={a} I={I} box=128 pv=0 {RIDGE_BASE}') for a, I in BXARMS]
+    return rounds(it, 2, seed)
+# --- phase C, tag mp: kernel/ridge/bx_mp.cu, results/ridge_below_mp.md ---
+# Experiment 'mp' (phase C of results/ridge_below.md): more than one producer per SM. build/ridge_bx/mp = kernel/ridge/bx_mp.cu
+# (below.cu + np=1|2, ns=<ring slots per CTA>, cps=1|2). Seeds 750-799 (smoke 750, main 760, ref 770; +rank 0..3).
+# Variant A (name bxmp_a): np = 2: a second producer thread (thread 64, warp 2) issues the odd tiles; the first the even ones;
+#   same 12 slots and barriers. np = 1 is below.cu. Rows: naive I = 0, opt I = 128 / 192.
+# Variant B (name bxmp_b): cps = 2: two CTAs per SM, each its own ring. cps keys use the smid selection (active if smid < n), so
+#   every cps row (also cps = 1) has the same SM set. I = 0 (no B tile): ns = 6 per CTA; opt: ns = 4 per CTA (32 KB B + 4 x 16 KB;
+#   ns = 6 does not fit twice). Comparisons: cps = 1 at the same ns (same in flight per CTA) and at ns = 12 (naive) / 8 and 12 (opt).
+# Seen in the smoke (25149, reference only, not used for the analysis): np = 2 gave 296 (naive) / 258 (opt I = 128) cycles per tile at
+#   n = 32 zero, cps = 2 gave 215 (naive), so the rows np = 2 with cps = 2 are added to tell which level is the limit.
+# Conditions: n = 32 zero (no cap), n = 148 urand (the cap), n = 148 zero (no cap).
+# A/B: bxmp_ab (this binary, defaults: np = 1, no cps key, ns = 12) against bxmp_ref (set bxmp_ref, build/ridge_below/below,
+#   pv = 0), same keys, n = 148, urand and zero.
+# Predictions (reference only): if the floor (about 430 cycles naive / 440 opt per tile) is the single producer's issue loop,
+#   np = 2 gives about 220 cycles at n = 32 zero (down to the HBM share at n = 148 zero, 610); if it is in the SM hardware, it
+#   stays about 430-440. My guess: the hardware (TMA unit / smem write path), so np = 2 within 5 % of np = 1, and cps = 2 the
+#   same per SM. Under the cap (n = 148 urand) the rate changes by less than 2 %.
+MP_CONDS = ((B32, 'zero'), (RIDGE_BASE, 'urand'), (RIDGE_BASE, 'zero'))
+MP_STREAMS = (('naive', 0), ('opt', 128), ('opt', 192))
+
+def _mp_a():
+    return [f'name=bxmp_a arm={a} I={I} np={np} {base} data={d}' for a, I in MP_STREAMS for np in (1, 2) for base, d in MP_CONDS]
+
+def _mp_b():
+    it = []
+    for base, d in MP_CONDS:
+        for cps, ns, np in ((1, 12, 1), (1, 6, 1), (2, 6, 1), (2, 6, 2)):   # np = 2 with cps = 2: both levers together
+            it.append(f'name=bxmp_b arm=naive I=0 cps={cps} ns={ns} np={np} {base} data={d}')
+        for I in (128, 192):
+            for cps, ns, np in ((1, 12, 1), (1, 8, 1), (1, 4, 1), (2, 4, 1), (2, 4, 2)):
+                it.append(f'name=bxmp_b arm=opt I={I} cps={cps} ns={ns} np={np} {base} data={d}')
+    return it
+
+def _mp_ab(nm): return [PAIR(f'name={nm} arm={a} I={I} {RIDGE_BASE}') for a, I in MP_STREAMS]
+
+def bxmp_smoke(seed):
+    it = [f'name=bxmp_smoke arm=naive I=0 np=2 {B32} data=zero', f'name=bxmp_smoke arm=opt I=128 np=2 {B32} data=zero',
+          f'name=bxmp_smoke arm=naive I=0 cps=1 ns=6 {B32} data=zero', f'name=bxmp_smoke arm=naive I=0 cps=2 ns=6 {B32} data=zero',
+          f'name=bxmp_smoke arm=opt I=128 cps=2 ns=4 {B32} data=zero', f'name=bxmp_smoke arm=opt I=128 cps=2 ns=4 {RIDGE_BASE} data=urand',
+          f'name=bxmp_smoke arm=opt I=128 {RIDGE_BASE} data=urand', f'name=bxmp_smoke arm=naive I=0 {RIDGE_BASE} data=zero']
+    return rounds(it, 1, seed)
+
+def bxmp(seed):
+    return rounds(_mp_a() + _mp_b() + _mp_ab('bxmp_ab'), 2, seed)
+
+def bxmp_ref(seed):
+    return rounds(_mp_ab('bxmp_ref'), 2, seed)
+
+
+# --- ridge curve with two producers (results/ridge_below_mp.md, follow-up): opt at I = 128-512 with np = 1 and np = 2,
+# urand / zero pairs, n = 148, anchors naive I = 0 and inf. bxmp_ridge runs build/ridge_bx/mp; below_ridgeref runs the
+# unchanged build/ridge/ridge (run.sh maps below_* to it) with the same keys on the same boards: the A/B gate (np = 1
+# against ridge.cu, per board within 1 %) before the np = 2 rows are used.
+# Predictions (reference only): A/B within 0.5 %. zero (no cap): np = 2 = np = 1 within 0.5 % at all I (HBM-bound at I <= 256,
+# tensor-bound above; the producer floor is below both at 1849 MHz). urand (cap): np = 2 raises the rate by 5-8 % at
+# I = 128 and 1-3 % at I = 192 (the clock falls to about 700-900 MHz); at I >= 256 within 1 % (k x 128 >= 512 cycles
+# per tile is above the floor), the clock within 2 %.
+RR_I = (128, 192, 256, 320, 384, 512)
+def _rr(nm, nps):
+    it = [PAIR(f'name={nm} arm=opt I={I} np={np} {RIDGE_BASE}') for I in RR_I for np in nps]
+    return it + [PAIR(f'name={nm} arm=naive I={I} {RIDGE_BASE}') for I in (0, 'inf')]
+def bxmp_ridge_smoke(seed):   # the new kernels (k = 4, 5, 6, 8; np = 1, 2), 1 round, urand only
+    return rounds([f'name=bxmp_ridge_smoke arm=opt I={I} np={np} {RIDGE_BASE} data=urand' for I in (256, 320, 384, 512) for np in (1, 2)], 1, seed)
+def bxmp_ridge(seed):
+    return rounds(_rr('bxmp_ridge', (1, 2)), 2, seed)
+def below_ridgeref(seed):   # build/ridge/ridge (no np key; the binary ignores it)
+    return rounds([PAIR(f'name=below_ridgeref arm=opt I={I} {RIDGE_BASE}') for I in RR_I] +
+                  [PAIR(f'name=below_ridgeref arm=naive I={I} {RIDGE_BASE}') for I in (0, 'inf')], 2, seed)
+
+
+# A/B repeat (after job 25154: one board at opt I = 320 zero was +3.66 %, the sets ran one after the other). The zero rows
+# at I = 256-384 run at the cap (clock 1685-1776 MHz). Here the two binaries alternate by set: a (mp np = 1), a (ridge),
+# b (mp), b (ridge), 3 rounds each. Prediction (reference only): per-board difference within 1 % (the 3.66 % was drift).
+def _rrz(nm, extra): return rounds([f'name={nm} arm=opt I={I} {extra}{RIDGE_BASE} data=zero' for I in (256, 320, 384)], 3, 0)
+def bxmp_rrza(seed): return [l for l in _rrz('bxmp_rrz', 'np=1 ')]
+def below_rrza(seed): return [l for l in _rrz('below_rrz', '')]
+def bxmp_rrzb(seed): return [l for l in _rrz('bxmp_rrz', 'np=1 ')][::-1]
+def below_rrzb(seed): return [l for l in _rrz('below_rrz', '')][::-1]
+
 
 SETS = {'p1': (p1, 10), 'p2': (p2, 20), 'p3': (p3, 30), 'l1': (l1, 40), 'l3': (l3, 50),
         'rul': (rul, 70), 'wa': (wa, 80), 'wb': (wb, 90), 'e1s': (e1s, 100), 'dom': (dom, 0), 'dom2': (dom2, 0),
         'domx': (domx, 0), 'cdx': (cdx, 260), 'cds': (cds, 270),
         'ridge_smoke': (ridge_smoke, 450), 'ridge_arms': (ridge_arms, 470), 'ridge_loop': (ridge_loop, 480),
-        'ridge_high': (ridge_high, 490)}
+        'ridge_high': (ridge_high, 490), 'below_smoke': (below_smoke, 500), 'below_n': (below_n, 510),
+        'below_ab': (below_ab, 520), 'belowb_smoke': (belowb_smoke, 530), 'belowb': (belowb, 540), 'belowbd_smoke': (belowbd_smoke, 550),
+        'bxring_smoke': (bxring_smoke, 600), 'bxring': (bxring, 610), 'bxring_ref': (bxring_ref, 620),
+        'bxts_smoke': (bxts_smoke, 650), 'bxts': (bxts, 660), 'bxts_ref': (bxts_ref, 670),
+        'bxbox_smoke': (bxbox_smoke, 700), 'bxbox': (bxbox, 710), 'bxbox_pf': (bxbox_pf, 720), 'bxbox_mc': (bxbox_mc, 730), 'bxbox_ref': (bxbox_ref, 740),
+        'bxmp_smoke': (bxmp_smoke, 750), 'bxmp': (bxmp, 760), 'bxmp_ref': (bxmp_ref, 770),
+        'bxmp_ridge_smoke': (bxmp_ridge_smoke, 775), 'bxmp_ridge': (bxmp_ridge, 780), 'below_ridgeref': (below_ridgeref, 790),
+        'bxmp_rrza': (bxmp_rrza, 800), 'below_rrza': (below_rrza, 800), 'bxmp_rrzb': (bxmp_rrzb, 800), 'below_rrzb': (below_rrzb, 800)}
 
 if __name__ == '__main__':
     os.makedirs(D, exist_ok=True)
