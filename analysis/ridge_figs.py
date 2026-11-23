@@ -41,7 +41,8 @@ def legend(ax, **kw):
 
 
 
-HBM_SPEC, PEAK_SPEC = 8.0, 148 * 8192 * 1.852e9 / 1e12   # spec HBM bandwidth; bf16 dense peak at the 1852 MHz MMA clock (= 2245)
+HBM_SPEC, PEAK_REF = 8.0, 148 * 8192 * 1.852e9 / 1e12   # spec HBM bandwidth (8 TB/s); tensor peak at 1852 MHz, the highest
+                                                         # SM clock of the zero-data MMA rows (= 2245 TFLOP/s; computed, not a datasheet value)
 INF_X = 4096   # x position of I = inf (pure MMA, no HBM loads) on the log axis
 
 
@@ -68,8 +69,12 @@ def ridge_x(ax):
     ax.set_xlabel('arithmetic intensity I (tensor FLOP per HBM byte)')
 
 
+REF_STAR = ('** Reference roofline: 8 TB/s (B200 spec HBM bandwidth) and 2245 TFLOP/s '
+            '(148 SMs x 8192 FLOP/cycle x 1852 MHz, about our highest zero-data MMA clock).')
+
+
 def ridge_star(D):
-    return (f'* Measured roofline: {D["BW"]:.2f} TB/s (HBM copy) and {D["P"]:.0f} TFLOP/s (pure MMA), both with zero data on the '
+    return (f'* Measured roofline: {D["BW"]:.2f} TB/s (TMA read stream from HBM) and {D["P"]:.0f} TFLOP/s (pure MMA), both with zero data on the '
             f'same kernel. Ridge at I = {D["P"] / D["BW"]:.0f}.')
 
 
@@ -90,11 +95,11 @@ def errline(ax, x, M, xi, mi, **kw):
 
 
 def fig_roofline(logy):
-    """Measured roofline (zero-data anchors of the same kernel) and the spec roofline; measured rate with random data and with zero data."""
+    """Measured roofline (zero-data anchors of the same kernel) and the reference roofline; measured rate with random data and with zero data."""
     D = ridge_data(); I = D['I']; ridge_I = D['P'] / D['BW']
     xx = np.geomspace(80, 2048 * 1.2, 400)
     fig, ax = plt.subplots(figsize=(8.6, 4.6))
-    ax.plot(xx, np.minimum(xx * HBM_SPEC, PEAK_SPEC), color=INK2, lw=0.9, ls=(0, (1, 2)), label='spec roofline (8 TB/s, 2245 TFLOP/s)')
+    ax.plot(xx, np.minimum(xx * HBM_SPEC, PEAK_REF), color=INK2, lw=0.9, ls=(0, (1, 2)), label='reference roofline (8 TB/s, 2245 TFLOP/s) **')
     ax.plot(xx, np.minimum(xx * D['BW'], D['P']), color=INK, lw=1.6, label='measured roofline (no cap)')
     ax.plot([INF_X / 1.2, INF_X * 1.2], [D['P']] * 2, color=INK, lw=1.6)
     ax.axvline(ridge_I, color=INK2, lw=0.9, ls=(0, (1, 2)), label=f'ridge point (I = {ridge_I:.0f})')
@@ -108,7 +113,7 @@ def fig_roofline(logy):
         ax.set_ylim(0, 2450)
     ax.set_ylabel('bf16 tensor throughput (TFLOP/s)'); legend(ax)
     save(fig, f'roofline_{"loglog" if logy else "linear"}.png',
-         'Roofline of the B200 and the measured throughput of one kernel that streams data from HBM to the tensor cores.', [ridge_star(D)])
+         'Roofline of the B200 and the measured throughput of one kernel that streams data from HBM to the tensor cores.', [ridge_star(D), REF_STAR])
 
 
 def fig_roof_gap():

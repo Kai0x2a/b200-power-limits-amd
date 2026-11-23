@@ -64,7 +64,9 @@ The record times are different on each SM, thus the host puts each interval in a
 
 This kernel is for question 4 only (`results/ridge.md`). It is not `lm.cu`, and it has no phases and no tracer SMs.
 
-- One persistent CTA for each SM (224 KB of shared memory) and 2 warps. A green context gives the launch n SMs.
+- One persistent CTA for each SM (224 KB of shared memory) and 2 warps. The launch has one CTA for each SM of the GPU
+  (148); the shared memory allows only one CTA on an SM. With n < 148 (config `n=`), the CTAs with an index of n or
+  more exit at once, so n SMs do the work. The block scheduler, not the kernel, selects which SMs these are.
 - Thread 0 (the producer) loads 16 KB A tiles from HBM into a ring of 12 slots with TMA. Each CTA reads its own part of a 4 GB buffer, so L2 does not supply the data again.
 - Warp 1 (the MMA warp) waits for a full slot. It then issues `tcgen05.mma` (M128 N256 K16, bf16) with the tile as A and a resident 32 KB B tile. One MMA is 128 cycles of tensor work.
 - The mean number of MMAs for each tile is I / 64, where I is the tensor FLOP per HBM byte. I = 0 is TMA only. I = inf is MMA only, with no HBM loads.

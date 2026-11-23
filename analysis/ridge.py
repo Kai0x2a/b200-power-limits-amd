@@ -8,6 +8,7 @@ Anchors per board and n (zero data, arm naive): BW = TB/s at I = 0, P = TFLOP/s 
   cycles per 16 KB tile = n_SM x 16384 B x f / (A / I)   (f = probe clock of the row)
   cap loss = 1 - A(urand) / A(zero), same board, arm and I.
   loop alone (noload): cycles per tile = 128 k P / A, k = I / 64 MMAs per tile (= 128 k when the loop is at P).
+    The line L + c k is fitted only over the k where the loop sets the rate (cycles > 1.02 x 128 k).
 Usage (from analysis/):
   python ridge.py smoke     set ridge_smoke: anchors, naive vs opt, I = 768 check (must be <= P), noload check
   python ridge.py arms      sets ridge_arms (all arms, n = 148) and ridge_loop (noload; n = 96)
@@ -20,7 +21,8 @@ import collections, glob, json, os, sys
 import numpy as np
 from lmdata import ROOT, job
 
-DIRS = os.environ.get('LM_DATA', os.path.join(ROOT, 'data', 'ridge')).split(':')
+STUDY = os.path.join(ROOT, 'data', 'ridge')   # our data; compare always reads it from here
+DIRS = os.environ.get('LM_DATA', STUDY).split(':')
 
 SPEC_FLOP_CYC = 8192   # bf16 FLOP per cycle per SM (M128 N256 K16 MMA in 128 cycles)
 
@@ -157,25 +159,30 @@ def arms():
             if all(c == '-' for _, cs in rows for c in cs): continue
             table(f'{title} (n = {n})', rows, Is)
 
-    # loop alone: cycles per tile at k = 1..8 MMAs per tile, and a least-squares line L + c k over the measured k
+    # loop alone: cycles per tile at k = 1..8 MMAs per tile, and a least-squares line L + c k over the k where the loop
+    # sets the rate. At the other k the rate is the tensor time 128 k, which says nothing about the loop cost.
     nI = sorted({k[2] for k in g if k[4] == 1}, key=int)
     if nI:
-        print('## Loop alone (noload, zero data, n = 148): cycles per tile = 128 k P / A; fit L + c k (least squares over k)\n')
-        print('| arm | ' + ' | '.join(f'k={int(I) // 64}' for I in nI) + ' | L | c |'); print('|---' * (len(nI) + 3) + '|')
+        print('## Loop alone (noload, zero data, n = 148): cycles per tile = 128 k P / A; fit L + c k (least squares over '
+              'the k with cycles > 1.02 x 128 k, the loop-bound k; - = fewer than 2 such k)\n')
+        print('| arm | ' + ' | '.join(f'k={int(I) // 64}' for I in nI) + ' | L | c | fit k |'); print('|---' * (len(nI) + 4) + '|')
         for a in ARMS:
             cells, fits = [], []
             for I in nI:
                 vals = [128 * (int(I) // 64) * anc[(b, 148)][1] / med(get(g, b, a, I, 'zero', 148, 1), 'A_main')
                         for b in boards if get(g, b, a, I, 'zero', 148, 1) and (b, 148) in anc]
                 cells.append(agg(vals))
+            used = set()
             for b in boards:
                 ks, ys = [], []
                 for I in nI:
                     r = get(g, b, a, I, 'zero', 148, 1)
-                    if r and (b, 148) in anc: ks.append(int(I) // 64); ys.append(128 * (int(I) // 64) * anc[(b, 148)][1] / med(r, 'A_main'))
-                if len(ks) >= 2: fits.append(np.polyfit(ks, ys, 1))
+                    if not (r and (b, 148) in anc): continue
+                    k = int(I) // 64; y = 128 * k * anc[(b, 148)][1] / med(r, 'A_main')
+                    if y > 1.02 * 128 * k: ks.append(k); ys.append(y)
+                if len(ks) >= 2: fits.append(np.polyfit(ks, ys, 1)); used.add(f'{min(ks)}-{max(ks)}' if len(ks) == max(ks) - min(ks) + 1 else ','.join(map(str, ks)))
             L = agg([f[1] for f in fits]); c = agg([f[0] for f in fits])
-            print(f'| {a} | ' + ' | '.join(cells) + f' | {L} | {c} |')
+            print(f'| {a} | ' + ' | '.join(cells) + f' | {L} | {c} | {" / ".join(sorted(used)) or "-"} |')
         print()
 
 
@@ -270,7 +277,9 @@ def compare():
         jobs = sorted({os.path.basename(f)[len(kind) + 1:].rsplit('_r', 1)[0] for f in glob.glob(f'{theirs_dir}/{kind}_*_r*.jsonl')})
         if not jobs: continue
         found = True
-        ours, _ = load([kind]); theirs, hangs = load([kind], [theirs_dir], '*')
+        ours, _ = load([kind], [STUDY])   # not DIRS: an LM_DATA set for your runs must not replace our data
+        if not ours: sys.exit(f'no study rows for {kind} (job {job(kind)}) in {STUDY}')
+        theirs, hangs = load([kind], [theirs_dir], '*')
         ob, tb = sorted({k[0] for k in ours}), sorted({k[0] for k in theirs})
         print(f'# {kind}: ours job {job(kind)}, boards {", ".join(ob)}; yours job {", ".join(jobs)}, boards {", ".join(tb)}\n')
         if hangs: print('HANG rows (yours):', *hangs, sep='\n  '); print()
@@ -278,6 +287,7 @@ def compare():
         keys = sorted({(k[1], k[2], k[3], k[4], k[6]) for k in theirs} & {(k[1], k[2], k[3], k[4], k[6]) for k in ours},
                       key=lambda k: (k[4], k[3], k[0] != 'naive', k[0], -1 if k[1] == '0' else 1e9 if k[1] == 'inf' else int(k[1]), k[2]))
         if not all_arms: keys = [k for k in keys if k[0] in ('naive', 'opt')]
+        if not keys: sys.exit(f'{kind}: no row key (arm, I, data, noload, n) of your rows matches our rows')
 
         def vals(g, anc, boards, key, f):
             a, I, d, nl, n = key; out = []

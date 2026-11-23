@@ -77,7 +77,7 @@ a power profile or power smoothing, and other work on the same node.
 - With zero data on 96 SMs (no power cap, share4 = 0, clock 1847 MHz) opt gets 100.0 % of min(I BW, P) at I = 256-384
   and 93.8-94.4 % at I = 128-192. naive gets 72-97 %. So at and above the ridge the opt loop adds no loss of its own.
 - The loop alone (noload, n = 148): opt uses 244 cycles per tile at k = 1 MMA per tile and 128 k cycles (the tensor time)
-  for k >= 2. naive uses 361 + 72 k (433-792 cycles at k = 1-6).
+  for k >= 2. naive uses 361 + 72 k (433-792 cycles at k = 1-6; fit over k = 1-6, where the loop sets the rate).
 
 ## The power cap at the ridge (opt, n = 148, urand data; measured ridge P / BW = 304)
 
@@ -87,13 +87,17 @@ Uncapped roofline R = min(I BW, P) with BW = 7.36 TB/s, P = 2240 TFLOP/s (zero-d
 | I | 128 | 192 | 256 | 320 | 384 | 512 | inf |
 |---|---|---|---|---|---|---|---|
 | TFLOP/s | 799 | 1035 | 1204 | 1307 | 1387 | 1494 | 1863 |
-| share of R, % | 84.8 | 73.2 | 63.9 | 58.3 | 61.9 | 66.6 | 83.2 |
-| SM clock, MHz | 1160 | 1016 | 994 | 1078 | 1145 | 1244 | 1533 |
-| share of the roofline at the row clock, % | 84.8 | 84.0 | 99.9 | 100.0 | 99.9 | 99.7 | about 100 |
-| power, W | 981 | 985 | 1011 | 993 | 990 | 987 | 1006-1037 |
+| share of R, % | 84.8 | 73.2 | 63.9 | 58.3 | 61.9 | 66.6 | 83.1 |
+| SM clock, MHz | 1160 | 1016 | 994 | 1078 | 1145 | 1244 | 1537 |
+| share of the roofline at the row clock, % | 84.8 | 84.0 | 99.9 | 100.0 | 99.9 | 99.7 | 100.1 |
+| power, W | 981 | 985 | 1011 | 993 | 990 | 987 | 983 |
 
-I = inf: per board 1853-1883 TFLOP/s at 1528-1542 MHz. I = 0 (TMA only) with urand: 7.36 TB/s at 1943-1961 MHz
-(share4 0.3-1.0), the same as zero data.
+The values are the output of `ridge.py curve`: I = 128-512 from ridge_arms (job 25045), I = inf from ridge_high
+(job 25049). I = inf is arm naive, because opt has no I = inf kernel (at I = inf there is no TMA stream, so the loop
+changes of opt do not apply). I = inf per board: 1859-1884 TFLOP/s at 1532-1551 MHz. The same I = inf row in ridge_arms
+gave the same rate (1853-1883 TFLOP/s at 1528-1542 MHz) at 1006-1037 W per board, so the board power under the cap varies
+by about 30 W from job to job. I = 0 (TMA only) with urand (ridge_arms, per board): 7.36 TB/s at 1943-1961 MHz
+(share4 0.3-1.0), the same rate as zero data.
 
 ## Outcome
 
@@ -101,13 +105,16 @@ I = inf: per board 1853-1883 TFLOP/s at 1528-1542 MHz. I = 0 (TMA only) with ura
 2. **At and above the ridge (I >= 256) the loss is the SM-clock cut only.** The rate is the tensor peak at the row clock
    (99.7-100.0 %). The rate falls with the clock: at I = 320 the clock is 58.4 % of 1847 MHz and the rate is 58.3 % of R.
 3. **The clock is lowest near the ridge.** 994-1078 MHz at I = 256-320, against 1160 at I = 128, 1244 at I = 512 and
-   1533 at I = inf. The power is the same (about 1000 W) at all I, so the energy per SM cycle is largest at I = 192-320.
+   1537 at I = inf. The power is the same (about 1000 W) at all I, so the board energy per SM cycle is largest at
+   I = 192-320.
    The share of R is lowest at I = 320 (58.3 %), next to the ridge (304).
 4. **The cap moves the ridge to a lower I.** At 994 MHz the tensor peak is 1205 TFLOP/s, so the kernel is compute-bound
    at I = 256 (99.9 % of the tensor peak at its clock), where the uncapped roofline is memory-bound (I BW = 1884).
-5. **Below the ridge (I = 128-192) the clock cut is not the full loss.** The rate is 84-85 % of I BW. The tensor time
-   (256 and 384 cycles per tile) and the loop alone are below the measured 450-457 cycles per tile, and the HBM time at
-   1160 MHz is about 382 cycles. A TMA-only stream with urand keeps 7.36 TB/s, but at about 1950 MHz, not at 1000-1160 MHz.
+5. **Below the ridge (I = 128-192) the clock cut is not the full loss.** The rate is 84-85 % of the roofline at the row
+   clock. At I = 128 that roofline is I BW (84.8 %). At I = 192 it is the tensor peak at 1016 MHz (1232 TFLOP/s, below
+   I BW = 1413), so the rate is 84.0 % of the tensor peak and 73.2 % of I BW. The tensor time (256 and 384 cycles per
+   tile) and the loop alone are below the measured 450-457 cycles per tile, and the HBM time at 1160 MHz (I = 128) is
+   about 382 cycles. A TMA-only stream with urand keeps 7.36 TB/s, but at about 1950 MHz, not at 1000-1160 MHz.
    The source of the 15 % gap is not measured.
 6. **Zero data is not an uncapped reference at n = 148.** With zero data opt is also capped at I = 256-384 (share4 = 1,
    1636-1802 MHz). So the reference for the cap loss is R (or zero data on 96 SMs), not zero data on 148 SMs.
@@ -118,8 +125,9 @@ I = inf: per board 1853-1883 TFLOP/s at 1528-1542 MHz. I = 0 (TMA only) with ura
 ## Above the ridge: I = 512-2048 and inf (opt, n = 148, set ridge_high, job 25049)
 
 Boards 52, 61, 9D, 2 rounds, no hang. I = inf = MMA only on a resident A tile in shared memory, no HBM loads (a measured
-row, not a model). opt with K needed n = I / 64 = 10, 16, 24, 32: four new instances per K arm; the 43 old kernels have
-identical SASS.
+row, not a model). opt with K needed k = I / 64 = 10, 16, 24, 32 MMAs per tile: four new kernel instances for each of
+the 4 K arms (16 in all). The other 43 functions of the binary (36 `ridge_kernel` instances, `fill_kernel` and 6 `cap`
+helpers) have the same SASS as before this change.
 
 | I | 512 | 640 | 768 | 1024 | 1536 | 2048 | inf |
 |---|---|---|---|---|---|---|---|
@@ -543,18 +551,18 @@ identical SASS.
 | naive | 1.0 [1.0, 1.0] | 1.0 [1.0, 1.0] | 1.0 [1.0, 1.0] | 1.0 [1.0, 1.0] | 1.0 [1.0, 1.0] |
 | opt | 1.0 [1.0, 1.0] | 1.0 [1.0, 1.0] | 1.0 [1.0, 1.0] | 1.0 [1.0, 1.0] | 1.0 [1.0, 1.0] |
 
-## Loop alone (noload, zero data, n = 148): cycles per tile = 128 k P / A; fit L + c k (least squares over k)
+## Loop alone (noload, zero data, n = 148): cycles per tile = 128 k P / A; fit L + c k (least squares over the k with cycles > 1.02 x 128 k, the loop-bound k; - = fewer than 2 such k)
 
-| arm | k=1 | k=2 | k=3 | k=4 | k=5 | k=6 | k=8 | L | c |
-|---|---|---|---|---|---|---|---|---|---|
-| naive | 433.3 [431.1, 434.1] | 505.5 [503.0, 505.5] | 576.7 [574.0, 577.0] | 648.8 [645.8, 648.9] | 720.1 [716.8, 720.4] | 792.0 [788.4, 792.5] | 1023.8 [1018.9, 1024.2] | 333.9 [332.2, 334.3] | 81.4 [81.1, 81.5] |
-| K | 265.2 [263.9, 265.2] | 267.0 [265.8, 267.1] | 384.0 [382.1, 384.1] | 511.9 [509.5, 512.1] | 639.8 [636.8, 640.2] | 767.9 [764.2, 768.2] | 1023.9 [1018.9, 1024.3] | 75.2 [74.9, 75.2] | 114.9 [114.4, 115.0] |
-| L | 355.3 [353.5, 356.0] | 427.1 [424.9, 427.1] | 499.4 [497.0, 499.6] | 571.0 [568.4, 571.3] | 642.6 [639.5, 642.8] | 767.8 [764.2, 768.2] | 1023.9 [1018.9, 1024.2] | 227.1 [226.0, 227.5] | 92.9 [92.6, 93.1] |
-| C2 | 424.4 [422.2, 425.0] | 496.7 [494.2, 497.2] | 568.2 [565.5, 568.5] | 640.2 [637.3, 640.3] | 711.8 [708.5, 712.1] | 783.6 [779.9, 783.9] | 1023.9 [1019.0, 1024.3] | 322.3 [320.8, 322.9] | 82.4 [82.1, 82.6] |
-| KL | 235.0 [233.8, 235.3] | 256.0 [254.7, 256.1] | 384.0 [382.1, 384.1] | 511.9 [509.5, 512.1] | 639.9 [636.8, 640.1] | 767.9 [764.2, 768.2] | 1023.9 [1018.9, 1024.2] | 55.3 [55.0, 55.4] | 118.3 [117.8, 118.4] |
-| KC2 | 271.2 [269.9, 271.7] | 287.8 [286.5, 287.9] | 384.0 [382.1, 384.1] | 511.9 [509.5, 512.1] | 639.9 [636.8, 640.1] | 767.9 [764.2, 768.2] | 1023.8 [1018.9, 1024.2] | 86.6 [86.2, 86.9] | 113.1 [112.6, 113.2] |
-| LC2 | 384.4 [382.4, 384.9] | 457.3 [455.0, 457.5] | 530.0 [527.5, 530.1] | 603.1 [600.3, 603.4] | 675.9 [672.7, 676.2] | 768.0 [764.2, 768.2] | 1023.8 [1018.9, 1024.2] | 269.1 [267.8, 269.6] | 88.1 [87.8, 88.3] |
-| opt | 244.0 [242.8, 244.5] | 256.0 [254.7, 256.1] | 383.9 [382.1, 384.1] | 511.9 [509.5, 512.1] | 639.9 [636.8, 640.1] | 767.9 [764.2, 768.1] | 1023.8 [1018.9, 1024.2] | 59.9 [59.6, 60.2] | 117.5 [117.0, 117.6] |
+| arm | k=1 | k=2 | k=3 | k=4 | k=5 | k=6 | k=8 | L | c | fit k |
+|---|---|---|---|---|---|---|---|---|---|---|
+| naive | 433.3 [431.1, 434.1] | 505.5 [503.0, 505.5] | 576.7 [574.0, 577.0] | 648.8 [645.8, 648.9] | 720.1 [716.8, 720.4] | 792.0 [788.4, 792.5] | 1023.8 [1018.9, 1024.2] | 361.7 [359.8, 362.3] | 71.6 [71.4, 71.8] | 1-6 |
+| K | 265.2 [263.9, 265.2] | 267.0 [265.8, 267.1] | 384.0 [382.1, 384.1] | 511.9 [509.5, 512.1] | 639.8 [636.8, 640.2] | 767.9 [764.2, 768.2] | 1023.9 [1018.9, 1024.3] | 263.3 [262.1, 263.5] | 1.8 [1.8, 1.9] | 1-2 |
+| L | 355.3 [353.5, 356.0] | 427.1 [424.9, 427.1] | 499.4 [497.0, 499.6] | 571.0 [568.4, 571.3] | 642.6 [639.5, 642.8] | 767.8 [764.2, 768.2] | 1023.9 [1018.9, 1024.2] | 283.1 [281.8, 284.1] | 71.7 [71.7, 72.1] | 1-4 |
+| C2 | 424.4 [422.2, 425.0] | 496.7 [494.2, 497.2] | 568.2 [565.5, 568.5] | 640.2 [637.3, 640.3] | 711.8 [708.5, 712.1] | 783.6 [779.9, 783.9] | 1023.9 [1019.0, 1024.3] | 352.8 [350.9, 353.5] | 71.7 [71.6, 71.9] | 1-5 / 1-6 |
+| KL | 235.0 [233.8, 235.3] | 256.0 [254.7, 256.1] | 384.0 [382.1, 384.1] | 511.9 [509.5, 512.1] | 639.9 [636.8, 640.1] | 767.9 [764.2, 768.2] | 1023.9 [1018.9, 1024.2] | - | - | - |
+| KC2 | 271.2 [269.9, 271.7] | 287.8 [286.5, 287.9] | 384.0 [382.1, 384.1] | 511.9 [509.5, 512.1] | 639.9 [636.8, 640.1] | 767.9 [764.2, 768.2] | 1023.8 [1018.9, 1024.2] | 254.6 [253.4, 255.7] | 16.5 [16.1, 16.7] | 1-2 |
+| LC2 | 384.4 [382.4, 384.9] | 457.3 [455.0, 457.5] | 530.0 [527.5, 530.1] | 603.1 [600.3, 603.4] | 675.9 [672.7, 676.2] | 768.0 [764.2, 768.2] | 1023.8 [1018.9, 1024.2] | 311.4 [309.8, 312.1] | 72.7 [72.6, 73.0] | 1-5 |
+| opt | 244.0 [242.8, 244.5] | 256.0 [254.7, 256.1] | 383.9 [382.1, 384.1] | 511.9 [509.5, 512.1] | 639.9 [636.8, 640.1] | 767.9 [764.2, 768.1] | 1023.8 [1018.9, 1024.2] | - | - | - |
 
 # Script output: python ridge.py high (job 25049)
 
