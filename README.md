@@ -84,6 +84,7 @@ Before each launch of the burst kernel, the GPU is idle for 2 s. If 0x4 is set b
 | `replication_*.md` (results only) | 1, 2 | Reruns of the SM-count and after-burst sets on more boards. |
 | `duty_cycle.py` | - | The cost of the same 10 % duty cycle at four burst lengths. |
 | `hbm_clock.py` | - | The HBM clock under the cap. It does not change. |
+| `blog_figs.py` | all | The figures of the blog (`results/fig/blog/`) and the light-work table of blog section 5 (`results/blog_figs.md`). |
 | `smoke_check.py`, `qz_check.py` | - | Smoke checks of new kernel features before a full job. |
 
 ## Clock domains (question 5)
