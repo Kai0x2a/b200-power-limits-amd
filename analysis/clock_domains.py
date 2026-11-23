@@ -9,9 +9,11 @@ from lmdata import DIRS, ROOT, h2, table
 JOBS = os.environ.get('JOB_DOM', '21958,24640').split(',')
 
 
-def cap_doms():
+def cap_doms(v='A'):
+    """DOMS_A or DOMS_B from kernel/cap.cuh (one table for each map variant)."""
     src = open(f'{ROOT}/kernel/cap.cuh').read()
-    body = src[src.index('DOMS = {'):src.index('}};') + 3]
+    i = src.index(f'DOMS_{v} = {{')
+    body = src[i:src.index('}};', i) + 3]
     return [sorted(int(x) for x in g.split(',')) for g in re.findall(r'\{([\d,\s]+)\}', body)]
 
 
@@ -40,10 +42,10 @@ if __name__ == '__main__':
         print(f'- Disjoint: {len(allsm) == len(set(allsm))}. SMs covered: {len(set(allsm))} of {len(cov)}.')
         print(f'- Each MMA SM is in the domain it slows: {all(sm in d for sm, d in runs.items())}.')
         print(f'- Same domain from every MMA SM in it: {all(runs[s] == runs[t] for s in runs for t in runs if s in runs[t])}.')
-        print(f'- Equal to DOMS in kernel/cap.cuh: {sorted(map(list, doms)) == sorted(cap_doms())}.')
+        print(f'- Equal to DOMS_A / DOMS_B in kernel/cap.cuh: {[v for v in "AB" if sorted(map(list, doms)) == sorted(cap_doms(v))] or "neither"}.')
         inside = all(any(set(g) <= set(d) for d in doms) for g in gmap)
         print(f'- Cluster groups: {len(gmap)}. Each is inside one domain: {inside}.')
         maps[(JOB, BUS)] = doms
     h2('Same map on every board?')
-    ref = cap_doms()
-    table(['job', 'board', 'domains', 'SMs covered', 'equal to DOMS'], [[j, b, len(d), len({x for g in d for x in g}), sorted(map(list, d)) == sorted(ref)] for (j, b), d in maps.items()])
+    ref = {v: sorted(cap_doms(v)) for v in 'AB'}
+    table(['job', 'board', 'domains', 'SMs covered', 'map variant'], [[j, b, len(d), len({x for g in d for x in g}), next((v for v in 'AB' if sorted(map(list, d)) == ref[v]), 'neither')] for (j, b), d in maps.items()])

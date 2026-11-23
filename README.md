@@ -50,6 +50,7 @@ Before each launch, the GPU is idle for 2 s. If 0x4 is set before the launch sta
 2. How much slower is heavy work and light work that starts after a burst?
 3. At which power and SM count does each limit start?
 4. Is the speed at the ridge point farther below its theoretical maximum than the speed at other arithmetic intensities?
+5. Do all SMs share one clock? If not, which groups of SMs share a clock, and does the power cap act on each group or on the full chip?
 
 ## Experiments
 
@@ -61,6 +62,15 @@ Before each launch, the GPU is idle for 2 s. If 0x4 is set before the launch sta
 | `thresholds_by_sm_count.py` | The burst power for each SM count, and the limits that act at each SM count. |
 | `duty_cycle.py` ★ | The cost of the same 10 % duty cycle at four burst lengths. |
 | `probe_overhead.py` ★ | The effect of the clock-probe warp on the results. |
-| `clock_domains.py` ★ | The 8 groups of SMs that share one clock (the clock domains). |
+| `clock_domains.py` | The 8 groups of SMs that share one clock (the clock domains), measured with MMA on one SM at a time (`kernel/smclock.cu`). Two map variants, found on 7 boards. |
+| `cross_domain_throttle.py` | MMA on whole domains (`kernel/lm.cu`, key `mdom`): the domain map with a second kernel, and whether the power cap also slows the domains without MMA. |
+| `cross_domain_checks.py` | Checks for the run above: the map variant of each board, no MMA on the light SMs, the MMA SM counts. |
 
-★ These experiments are not in the four questions above. The medium-MMA background table in `heavy_after_burst.py` and the 0x4 columns of `limits_single_burst.py` and `thresholds_by_sm_count.py` also give results outside the four questions.
+★ These experiments are not in the questions above. The medium-MMA background table in `heavy_after_burst.py` and the 0x4 columns of `limits_single_burst.py` and `thresholds_by_sm_count.py` also give results outside the four questions.
+
+## Clock domains (question 5)
+
+- The 148 SMs are in 8 clock domains of 12 to 20 SMs. MMA on one SM decreases the clock of every SM in its domain (to about 1845 MHz) and of no other SM (about 1965 MHz).
+- The map has two variants: boards `9D`, `C3` (A) and `1B`, `52`, `61`, `D1`, `DF` (B). They differ only in SMs 144-147. `kernel/cap.cuh` selects the map from the PCI bus.
+- Results: `results/clock_domains.md` (one SM at a time, jobs 21958, 24640, 24641, 24646) and `results/cross_domain_throttle.md` (whole domains, job 24792). Plan: `plans/cross_domain_throttle.md`.
+- The data is not in git. `data/clock_domains/README.md` tells how to make it with the harness (sets `dom`, `domx`, `cdx`) and how to run the three scripts.
