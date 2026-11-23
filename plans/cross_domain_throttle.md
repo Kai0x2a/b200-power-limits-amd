@@ -74,7 +74,7 @@ The GPU on bus `43` is broken. Use `SKIP_BUS`.
 
 Domains D1, D2, D5, D6, and D7 are the same in the two variants.
 The main arms (section 5) use only these 5 domains as light domains.
-Thus, the same config gives the same SM counts on all 7 boards.
+Thus, the same config gives the same SM counts on all 7 working boards (the GPU on PCI bus 43 is broken).
 
 ## 4. Code changes
 

@@ -6,6 +6,8 @@ in each job; JOB_DOM takes a comma-separated list of jobs."""
 import glob, json, os, re, statistics as st
 from lmdata import DIRS, ROOT, h2, table
 
+NOTE = ('The node has 8 B200s. The GPU on PCI bus 43 (00000000:43:00.0) is broken and ran no test, so the map covers the other 7 '
+        'boards. Job 21958 did not record its bus; its map is variant A, so it ran on 9D or C3.')
 JOBS = os.environ.get('JOB_DOM', '21958,24640').split(',')
 
 
@@ -49,3 +51,4 @@ if __name__ == '__main__':
     h2('Same map on every board?')
     ref = {v: sorted(cap_doms(v)) for v in 'AB'}
     table(['job', 'board', 'domains', 'SMs covered', 'map variant'], [[j, b, len(d), len({x for g in d for x in g}), next((v for v in 'AB' if sorted(map(list, d)) == ref[v]), 'neither')] for (j, b), d in maps.items()])
+    print(f'\n{NOTE}')

@@ -817,3 +817,5 @@
 | 24646 | 0000:C3:00.0 | 8 | 148 | A |
 | 24646 | 0000:D1:00.0 | 8 | 148 | B |
 | 24646 | 0000:DF:00.0 | 8 | 148 | B |
+
+The node has 8 B200s. The GPU on PCI bus 43 (00000000:43:00.0) is broken and ran no test, so the map covers the other 7 boards. Job 21958 did not record its bus; its map is variant A, so it ran on 9D or C3.

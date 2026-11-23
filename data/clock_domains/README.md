@@ -55,7 +55,8 @@ The results of this study are in `results/clock_domains.md` and `results/cross_d
 
 - The 148 SMs are in 8 clock domains. The domains do not overlap. All SMs in one domain use the same clock.
 - MMA on one SM decreases the clock of all SMs in its domain to approximately 1845 MHz. The other domains stay at approximately 1964 MHz. The board power is approximately 220 W, thus the power cap does not cause this decrease.
-- There are two map variants. On 2 of 7 boards, the domains have 16, 18, 18, 18, 18, 20, 20 and 20 SMs. On 5 boards, the domains have 12, 18, 18, 20, 20, 20, 20 and 20 SMs. The two variants are different only in SMs 144-147. `kernel/cap.cuh` uses the PCI bus of the board to find the map.
+- The node has 8 B200s. The GPU on PCI bus 43 is broken. Thus, we did the tests on the other 7 boards only.
+- There are two map variants. On 2 of the 7 boards, the domains have 16, 18, 18, 18, 18, 20, 20 and 20 SMs. On 5 boards, the domains have 12, 18, 18, 20, 20, 20, 20 and 20 SMs. The two variants are different only in SMs 144-147. `kernel/cap.cuh` uses the PCI bus of the board to find the map.
 - When the sustained power limit operates, it decreases the clock of all domains by the same number of MHz. The domains without MMA stay approximately 115 MHz faster than the MMA domains.
 - Thus, the MMA on some SMs also decreases the speed of light work on other SMs. With MMA on 130 SMs, FFMA on the other 18 SMs runs at 0.879 of its rate with zero data.
 - Light work in a domain without MMA runs approximately 7 % faster than light work on the MMA SMs.
