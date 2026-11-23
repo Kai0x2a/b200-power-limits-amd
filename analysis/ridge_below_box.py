@@ -1,5 +1,5 @@
 """Phase C "box" of results/ridge_below.md: cost per TMA operation against cost per byte. results/ridge_below_box.md.
-Data: data/ridge/bxbox*_<job>_r*.jsonl (kernel/ridge/bx_box.cu, harness/sets_box.py). Set LM_DATA=<dir> to read another directory.
+Data: data/ridge/bxbox*_<job>_r*.jsonl (kernel/ridge/tma_box.cu, harness/sets_box.py). Set LM_DATA=<dir> to read another directory.
 Per key: median over the rounds of a board; tables give median [min, max] over boards.
   cycles per 16 KB (per SM) = n x 16384 x f / (bytes per s)   (f = probe clock of the row, rate = TBs)
 Usage (from analysis/): python ridge_below_box.py"""
@@ -142,7 +142,7 @@ def main():
     try: gr, br = load('bxbox_ref')
     except KeyError: gr = None
     if gr:
-        print(f'## A/B: build/ridge_below/below (bxbox_ref, job {jobs("bxbox_ref")}) against bx_box at box 128 (bxbox); dropped rows {dict(br)}\n')
+        print(f'## A/B: build/ridge/producer_variants (bxbox_ref, job {jobs("bxbox_ref")}) against tma_box at box 128 (bxbox); dropped rows {dict(br)}\n')
         rows = []
         for n, d in ((32, 'zero'), (148, 'urand'), (148, 'zero')):
             for a, I in ARMS:
@@ -150,7 +150,7 @@ def main():
                 x = per_board(gr, dict(name='bxbox_ref', arm=a, I=I, n=n, data=d), f); y = per_board(g, dict(name='bxbox', arm=a, I=I, n=n, data=d, box=128), f)
                 rows.append([lab(a, I), f'{n} {d}', agg(x, 2 if f == 'TB/s' else 0), agg(y, 2 if f == 'TB/s' else 0), agg(rel(y, x), 2),
                              agg(per_board(gr, dict(name='bxbox_ref', arm=a, I=I, n=n, data=d), 'MHz'), 0), agg(per_board(g, dict(name='bxbox', arm=a, I=I, n=n, data=d, box=128), 'MHz'), 0)])
-        table(['arm', 'n data', 'rate ref', 'rate bx_box', 'bx_box / ref - 1, % (per board)', 'MHz ref', 'MHz bx_box'], rows)
+        table(['arm', 'n data', 'rate ref', 'rate tma_box', 'tma_box / ref - 1, % (per board)', 'MHz ref', 'MHz tma_box'], rows)
 
 
 if __name__ == '__main__': main()

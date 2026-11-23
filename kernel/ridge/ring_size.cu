@@ -1,6 +1,6 @@
-// bx_ring.cu: ring-size sweep (experiment 'ring'): below.cu with the ring size S as a template parameter SS (config s=; 1,2,3,4,6,8,12).
+// ring_size.cu: ring-size sweep (experiment 'ring'): producer_variants.cu with the ring size S as a template parameter SS (config s=; 1,2,3,4,6,8,12).
 //   Smem is always allocated for 12 slots (one CTA per SM); only SS slots are used. Only pv = 0 is built. opt (C2) needs an even S: s = 1, 3 use arm KL.
-// below.cu: phase B of results/ridge_below.md (the loss below the ridge). A copy of ridge.cu (commit 014c66f) with:
+// producer_variants.cu: phase B of results/ridge_below.md (the loss below the ridge). A copy of ridge.cu (commit 014c66f) with:
 //   - producer variants (template PV; P0 = the ridge.cu producer):
 //       PV 1 = PT : the stop test (globaltimer read) once per 16 tiles, not on each tile
 //       PV 2 = PH : two TMA boxes of 64 rows (8 KB each) per slot, the same 16 KB and the same smem layout
@@ -10,7 +10,7 @@
 //                   full[t - D]); the ring and the MMA side are unchanged. D1 = one load at a time (the load latency).
 //   - heater blocks (config h=<int> hdata=zero|urand): blocks n <= b < n + h run the I = inf MMA loop (no HBM loads) on
 //     their own SMs. They load the chip to set the power cap (the clock) without HBM traffic. Only blocks b < n count.
-// Built only as build/ridge_below/below (arms naive and opt). ridge.cu is not changed.
+// Built only as build/ridge/producer_variants (arms naive and opt). ridge.cu is not changed.
 // ridge.cu: the power cap at the ridge point, with a naive and an optimized MMA issue loop (B200, sm_100a, bf16).
 // Results: results/ridge.md. Setup: kernel/README.md (section "Ridge-point kernel"). Main arm: opt.
 //
@@ -321,7 +321,7 @@ int main() {
     if (v && (p.I <= 0 || ((v & XK) && p.I % 64))) { fprintf(stderr, "arm %s: needs I > 0%s\n", arm.c_str(), (v & XK) ? ", I % 64 = 0" : ""); return 1; }
     if (p.noload && p.I <= 0) { fprintf(stderr, "noload needs I > 0\n"); return 1; }
     const int pv = (int)c.d("pv", 0), ss = (int)c.d("s", 12);
-    if (pv != 0) { fprintf(stderr, "bx_ring: pv must be 0\n"); return 1; }
+    if (pv != 0) { fprintf(stderr, "ring_size: pv must be 0\n"); return 1; }
     p.n_heat = (int)c.d("h", 0); p.hdata = c.s("hdata", "zero") == "urand";
     KF kf = pick(v, p.I / 64, ss);
     if (!kf) { fprintf(stderr, "arm %s s %d: no kernel for n = %d\n", arm.c_str(), ss, p.I / 64); return 1; }

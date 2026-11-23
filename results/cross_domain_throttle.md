@@ -11,7 +11,7 @@ Claim rule: same sign on all boards and |median| > 20 MHz.
 0. **The 8 clock domains hold with whole-domain loads, on a second kernel.** With zero data (no cap), every SM of a domain that runs MMA is at 1845-1851 MHz,
    and every SM of the other domains is at 1962-1965 MHz, in all 8 arms and on both map variants (table "Clock of each domain with zero data").
    The ruler FFMA rate follows the clock (light / MMA domains: clock 1.063, FFMA 1.071 at 40-1200 ms in L4), so the domain clocks are real speed, not a counter effect.
-   This is `lm.cu`, not `smclock.cu` (the kernel of `results/clock_domains.md`), so the domain map is confirmed by a second method.
+   This is `burst.cu`, not `clock_domains.cu` (the kernel of `results/clock_domains.md`), so the domain map is confirmed by a second method.
 1. **Sustained limit (40-1200 ms): the cap cut is chip-wide, with the same MHz on every domain.**
    In all capped arms (L1, L2a, L2b, L2c), `k = dL / dH` is 0.97 to 1.03 on every board.
    The light domains lose the same number of MHz as the MMA domains (for example L1 400-1200 ms: dL = -236, dH = -233 MHz).

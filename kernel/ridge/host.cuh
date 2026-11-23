@@ -1,5 +1,5 @@
 // host.cuh: host helpers of the ridge-point kernel (ridge.cu): the NVML sampler, device init, the config line parser and
-// the zero-reference validity test. Taken from kernel/cap.cuh; the device init has no clock-domain map, so the kernel runs
+// the zero-reference validity test. Taken from kernel/common.cuh; the device init has no clock-domain map, so the kernel runs
 // on any B200. Build: make ridge.
 #pragma once
 #include <cuda_runtime.h>

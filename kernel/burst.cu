@@ -1,4 +1,4 @@
-// lm.cu: pattern player for the B200 power-limit study. SYNTHETIC, kernel-level.
+// burst.cu: pattern player for the B200 power-limit study. SYNTHETIC, kernel-level.
 // One persistent launch per trial plays a schedule of contiguous phases (HEAVY or GAP) read with globaltimer.
 // Base: an earlier microbenchmark lean burst path (bf16 tile-free tcgen05 loop, one CTA per SM, 200 KB smem, warp 0 issues
 // batches of 64 MMAs M128 N256 K16 with two commits in flight). The MMA warp compares globaltimer with the next phase
@@ -21,7 +21,7 @@
 #include <cstring>
 #include <fstream>
 #include "ptx.cuh"
-#include "cap.cuh"
+#include "common.cuh"
 using namespace cap;
 
 constexpr int NT = 256, BBYTES = 32768, ABYTES = 16384, SMEM_BYTES = 200 * 1024;
@@ -41,7 +41,7 @@ struct Params {
 };
 DEVI u64 gt_w() { return __shfl_sync(0xffffffffu, gt(), 0); }
 
-__global__ void __launch_bounds__(NT, 1) lmk(const __grid_constant__ Params p) {
+__global__ void __launch_bounds__(NT, 1) burst_kernel(const __grid_constant__ Params p) {
   extern __shared__ uint8_t smem_raw[];
   uint8_t* smem = (uint8_t*)(((uintptr_t)smem_raw + 1023) & ~(uintptr_t)1023);
   uint8_t* Bs = smem; uint8_t* As = smem + BBYTES;
@@ -232,10 +232,10 @@ static bool parse_pat(const std::string& s, std::vector<long long>& ends, std::v
 
 int main() {
   Dev D = init_dev();
-  CK(cudaFuncSetAttribute(lmk, cudaFuncAttributeMaxDynamicSharedMemorySize, SMEM_BYTES));
+  CK(cudaFuncSetAttribute(burst_kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, SMEM_BYTES));
   const int nsm = D.nsm;
   const char* outdir = getenv("LM_OUT"); const char* tag = getenv("LM_TAG");
-  const std::string od = outdir ? outdir : ".", tg = tag ? tag : "lm";
+  const std::string od = outdir ? outdir : ".", tg = tag ? tag : "burst";
   const unsigned RCAP_MAX = 240000;   // 12 s at 50 us
   Params P0; memset(&P0, 0, sizeof P0);
   u64* d_t0; CK(cudaMalloc(&d_t0, 8)); P0.t0 = d_t0;
@@ -301,7 +301,7 @@ int main() {
     const double hr = now_s(); auto rs = nv.summary(hr - 0.1, hr);
     *h_flag = 0; nv.clear();
     const u64 e0 = nv.energy_mj(); const double he0 = now_s();
-    lmk<<<nA, NT, SMEM_BYTES, pp.sA>>>(p); CK(cudaGetLastError());
+    burst_kernel<<<nA, NT, SMEM_BYTES, pp.sA>>>(p); CK(cudaGetLastError());
     double tw = now_s();
     while (*h_flag == 0) if (now_s() - tw > 10) { fprintf(stderr, "kernel did not start\n"); return 1; }
     const u64 t0g = *(volatile u64*)h; const double h0 = t0g * 1e-9 - off;

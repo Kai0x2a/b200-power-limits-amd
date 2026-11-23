@@ -1,6 +1,6 @@
 """Experiment ts (phase C of results/ridge_below.md): per-tile timestamps in the ridge kernel. results/ridge_below_ts.md.
 
-Data: data/ridge/bxts*_<job>_r*.jsonl (kernel/ridge/bx_ts.cu = build/ridge_bx/ts; bxts_ref = build/ridge_below/below).
+Data: data/ridge/bxts*_<job>_r*.jsonl (kernel/ridge/tile_timestamps.cu = build/ridge/tile_timestamps; bxts_ref = build/ridge/producer_variants).
 Set LM_DATA=<dir>[:<dir>] to read other directories. Per key: median over the rounds of a board; tables give
 median [min, max] over boards. Times are SM clock64 cycles; dt = cycles between tiles (from the samples).
   ts_ld  = c4 - c2   load time: from before the TMA issue (after the empty wait) to the consumer full-wait return

@@ -1,6 +1,6 @@
 # Below the ridge, phase C "box": cost per TMA operation against cost per byte
 
-Files: kernel/ridge/bx_box.cu (build/ridge_bx/box), harness/configs.py (sets bxbox_*), analysis/ridge_below_box.py.
+Files: kernel/ridge/tma_box.cu (build/ridge/tma_box), harness/configs.py (sets bxbox_*), analysis/ridge_below_box.py.
 Data: the rows of these jobs in `LM_DATA` (`LM_DATA=<your data dir> python3 ridge_below_box.py`). The mechanism and the fix are summarized in `results/ridge_below.md`.
 Jobs: smoke 25143 (2 GPUs, boards D1, DF), main 25148 (sets bxbox_ref, bxbox, bxbox_pf, bxbox_mc; boards 52, 61, 9D, C3; no hang, no skipped row).
 Seeds 700-749 (smoke 700, bxbox 710, pf 720, mc 730, ref 740). 2 rounds (ABBA). Tables: median [min, max] over boards (per-board median over rounds first).
@@ -10,14 +10,14 @@ The ridge kernel has a per-SM floor of about 430 SM cycles per 16 KB tile (TMA o
 a cost per TMA operation (box), per slot (mbarrier ring step), or per byte into the SM?
 
 ## Method
-Code change (copy of below.cu, PV 1-6 removed):
+Code change (copy of producer_variants.cu, PV 1-6 removed):
 - `box=<rows>` 32 / 64 / 128 / 256 (inner dim 64 bf16 = 128 B, SW128). 16 KB slot = 4 x 32, 2 x 64, 1 x 128 rows. box=256: a 32 KB slot, one box, ring of 6 slots
   (12 x 16 KB of smem). The MMA side then does two 128-row tiles per slot (NK MMAs each, one commit per slot or per two slots). Naive I > 0 is not built for box 256.
 - `pf=1`: the producer issues `cp.async.bulk.prefetch.tensor.2d.L2` for the same boxes in a loop (timer read per 16 slots, window counter in the producer). I = 0 only, no MMA warp.
 - `mc=1`: cluster of 2 CTAs, box 64. The pair walks the same region. Each CTA issues one of the two 64-row boxes of each tile with `.multicast::cluster` (mask 3); each SM still gets 16 KB per tile with 1 TMA op per tile. `empty[]` has count 2 (plain arrive or `tcgen05.commit...multicast::cluster` goes to both CTAs). Stop: timeouts instead of the exact stop tile, 3 ms drain, cluster sync.
 - New config keys `box`, `pf`, `mc`; the JSON has `box`, `pf`, `mc`, `nbox`.
 
-SASS check (default setting, box 128, MODE 0, against build/ridge_below/below pv = 0; naive and opt NK = 2, 3, 4): the whole kernel has the same instruction count
+SASS check (default setting, box 128, MODE 0, against build/ridge/producer_variants pv = 0; naive and opt NK = 2, 3, 4): the whole kernel has the same instruction count
 (1264 / 3520 / 3840 / 4096) and differs in only 4 lines: the constant-bank offsets of `dur_ns` / `win` fields (c[0x0][0x508/0x50c] -> c[0x0][0x600/0x604]), because the Params struct
 has two more tensor maps. The MMA loop and the producer loop are identical. For box 256 the MMA count per slot is 2 x NK (24 for NK = 2, as in the default);
 the new paths (box 256, pf, mc) have no reference SASS.
@@ -270,9 +270,9 @@ n = 148, zero: cycles per 16 KB tile per SM
 | opt I=128 | 483 [483, 483] | 611 [609, 612] | 610 [609, 611] | 1849 [1846, 1850] | 771 [764, 775] |
 | opt I=192 | 483 [483, 484] | 610 [606, 611] | 610 [606, 611] | 1848 [1846, 1850] | 871 [862, 888] |
 
-## A/B: build/ridge_below/below (bxbox_ref, job 25148) against bx_box at box 128 (bxbox); dropped rows {}
+## A/B: build/ridge/producer_variants (bxbox_ref, job 25148) against tma_box at box 128 (bxbox); dropped rows {}
 
-| arm | n data | rate ref | rate bx_box | bx_box / ref - 1, % (per board) | MHz ref | MHz bx_box |
+| arm | n data | rate ref | rate tma_box | tma_box / ref - 1, % (per board) | MHz ref | MHz tma_box |
 |---|---|---|---|---|---|---|
 | naive I=0 | 32 zero | 2.41 [2.40, 2.41] | 2.41 [2.40, 2.41] | 0.00 [0.00, 0.01] | 1965 [1962, 1965] | 1965 [1963, 1965] |
 | opt I=128 | 32 zero | 282 [281, 282] | 282 [281, 282] | 0.01 [-0.01, 0.03] | 1849 [1842, 1850] | 1849 [1843, 1850] |

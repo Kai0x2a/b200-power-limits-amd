@@ -1,7 +1,7 @@
-"""Which SMs share a clock? Set dom (build/smclock). Each launch runs MMA (zero data) on one SM; all other SMs run only the
+"""Which SMs share a clock? Set dom (build/clock_domains). Each launch runs MMA (zero data) on one SM; all other SMs run only the
 clock probe. An SM is in the domain of the MMA SM if its clock (clock64 / globaltimer) is below 97 % of the fastest SM.
 The script checks that the domains are disjoint, cover all SMs, give the same set from each SM in them, and equal DOMS in
-kernel/cap.cuh. It also compares them with the cluster groups (a cluster never spans two GPCs). One GPU and one launch per SM
+kernel/common.cuh. It also compares them with the cluster groups (a cluster never spans two GPCs). One GPU and one launch per SM
 in each job; JOB_DOM takes a comma-separated list of jobs."""
 import glob, json, os, re, statistics as st
 from lmdata import DIRS, ROOT, h2, table
@@ -12,8 +12,8 @@ JOBS = os.environ.get('JOB_DOM', '24646').split(',')
 
 
 def cap_doms(v='A'):
-    """DOMS_A or DOMS_B from kernel/cap.cuh (one table for each map variant)."""
-    src = open(f'{ROOT}/kernel/cap.cuh').read()
+    """DOMS_A or DOMS_B from kernel/common.cuh (one table for each map variant)."""
+    src = open(f'{ROOT}/kernel/common.cuh').read()
     i = src.index(f'DOMS_{v} = {{')
     body = src[i:src.index('}};', i) + 3]
     return [sorted(int(x) for x in g.split(',')) for g in re.findall(r'\{([\d,\s]+)\}', body)]
@@ -44,7 +44,7 @@ if __name__ == '__main__':
         print(f'- Disjoint: {len(allsm) == len(set(allsm))}. SMs covered: {len(set(allsm))} of {len(cov)}.')
         print(f'- Each MMA SM is in the domain it slows: {all(sm in d for sm, d in runs.items())}.')
         print(f'- Same domain from every MMA SM in it: {all(runs[s] == runs[t] for s in runs for t in runs if s in runs[t])}.')
-        print(f'- Equal to DOMS_A / DOMS_B in kernel/cap.cuh: {[v for v in "AB" if sorted(map(list, doms)) == sorted(cap_doms(v))] or "neither"}.')
+        print(f'- Equal to DOMS_A / DOMS_B in kernel/common.cuh: {[v for v in "AB" if sorted(map(list, doms)) == sorted(cap_doms(v))] or "neither"}.')
         inside = all(any(set(g) <= set(d) for d in doms) for g in gmap)
         print(f'- Cluster groups: {len(gmap)}. Each is inside one domain: {inside}.')
         maps[(JOB, BUS)] = doms

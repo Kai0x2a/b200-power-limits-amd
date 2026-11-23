@@ -1,12 +1,12 @@
 """Checks for sets cds / cdx and the map check domx (plans/cross_domain_throttle.md, section 8, step 3).
 
 Usage: python3 -I analysis/cross_domain_checks.py data/clock_domains <job>   (our jobs: 24789 smoke, 24792 main; make the data first: data/clock_domains/README.md)
-Checks for each lm row (cds or cdx):
+Checks for each burst-kernel row (cds or cdx):
   1. dom_variant agrees with the board bus (A: 9D, C3; B: 1B, 52, 61, D1, DF), and doms is that variant.
   2. m_batches_sm: every SM outside the MMA set has 0 batches in the M phase; every MMA SM has > 0.
   3. n_mma_sm: L0 = 148, L2a = 112, S112 = 112 (and the mdom arms = the sum of their domain sizes).
   4. trace: the ruler FFMA rate (series d, quantity 1) of each light domain is > 0 in the M phase.
-Check for domx (build/smclock): SM 144 and SM 146 slow D0 (variant A) or D3 / D4 (variant B).
+Check for domx (build/clock_domains): SM 144 and SM 146 slow D0 (variant A) or D3 / D4 (variant B).
 Exit code 1 if a check fails."""
 import glob, json, os, re, sys
 import numpy as np

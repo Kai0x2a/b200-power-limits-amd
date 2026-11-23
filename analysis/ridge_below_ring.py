@@ -99,7 +99,7 @@ def mode_sweep():
 
 def mode_ab():
     g, hangs = load('bxring'); gr, h2 = load('bxring_ref')
-    print(f'# A/B (job {jobs("bxring")}): bxring_ab (build/ridge_bx/ring, s = 12) against bxring_ref (build/ridge_below/below), n = 148; hangs {hangs + h2}\n')
+    print(f'# A/B (job {jobs("bxring")}): bxring_ab (build/ridge/ring_size, s = 12) against bxring_ref (build/ridge/producer_variants), n = 148; hangs {hangs + h2}\n')
     print('| arm | I | data | rate ref | rate ring | ring / ref - 1, % per board: median [min, max] | MHz ref | MHz ring |\n|---' * 1 + '|---' * 7 + '|')
     for a, I in (('naive', '0'), ('opt', '128'), ('opt', '192')):
         for d in ('urand', 'zero'):

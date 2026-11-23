@@ -8,12 +8,12 @@ near S = L / T_floor.
 
 ## Method
 
-- Kernel: `kernel/ridge/bx_ring.cu` = `below.cu` with the ring size as template parameter S (config key `s=`, values 1, 2, 3, 4, 6, 8,
+- Kernel: `kernel/ridge/ring_size.cu` = `producer_variants.cu` with the ring size as template parameter S (config key `s=`, values 1, 2, 3, 4, 6, 8,
   12, default 12; JSON field `stages` = s). No extra wait: the ring really has S slots (loop, barriers, producer index, full/empty
   arrays use S). Smem is still allocated for 12 slots, so there is one CTA per SM for every S. Only pv = 0 is built; heater (h, hdata)
   kept. Arms: naive (NK = 0), opt (K + L + C2, NK = 2, 3). C2 pairs slots, so opt exists only for even S. For S = 1, 3 the opt
   rows use arm KL (K + L, one commit per tile). KL is also run at S = 2, 4 (I = 128) as a bridge. Rows marked `*` below are KL.
-- SASS check: S = 12 against `build/ridge_below/below` (naive, opt I = 128 NK 2, opt I = 192 NK 3; whole kernel, all lines incl.
+- SASS check: S = 12 against `build/ridge/producer_variants` (naive, opt I = 128 NK 2, opt I = 192 NK 3; whole kernel, all lines incl.
   registers and offsets): 0 differing lines (1264 / 3520 / 3840 lines). The code path at S = 12 is identical.
 - A/B (same job, same boards, n = 148, set `bxring_ref` = `below` binary with pv = 0 against `bxring_ab` = ring binary with s = 12):
   within 0.2 % on every row (table below). Passed (limit 1 %).
@@ -25,7 +25,7 @@ near S = L / T_floor.
 - The mechanism and the fix are summarized in `results/ridge_below.md`.
 - Tables: median [min, max] over boards (per-board median over rounds). cycles = n x 16384 x f / bytes-per-s (f = probe clock).
 
-## A/B (S = 12 against below.cu, n = 148)
+## A/B (S = 12 against producer_variants.cu, n = 148)
 
 | arm | I | data | rate ref | rate ring | ring / ref - 1, % | MHz ref | MHz ring |
 |---|---|---|---|---|---|---|---|
@@ -105,7 +105,7 @@ C2 costs 11-12 % at S = 2 and S = 4 (opt vs KL), which is why the opt series is 
 
 ## Settled / not settled
 
-Settled: the S = 12 kernel is SASS-identical to below.cu and agrees with it within 0.2 %; the per-SM floor needs at least about 6
+Settled: the S = 12 kernel is SASS-identical to producer_variants.cu and agrees with it within 0.2 %; the per-SM floor needs at least about 6
 ring slots; it is flat at S = 6-12 within 3 % in all three conditions (also at n = 148 urand opt); L under real load is 1.7-2.2 k cycles
 (0.9-1.5 us), above the 700 ns of one load alone; below the knee the rate is about S / L.
 
@@ -120,7 +120,7 @@ the n = 148 naive I = 0 row is HBM-bound, so no floor is read from it; the numbe
 Run `python analysis/ridge_below_ring.py ab` and `... sweep` (full tables incl. ns, MHz, TB/s, W):
 
 ```
-# A/B (job 25140): bxring_ab (build/ridge_bx/ring, s = 12) against bxring_ref (build/ridge_below/below), n = 148; hangs 0
+# A/B (job 25140): bxring_ab (build/ridge/ring_size, s = 12) against bxring_ref (build/ridge/producer_variants), n = 148; hangs 0
 
 | arm | I | data | rate ref | rate ring | ring / ref - 1, % per board: median [min, max] | MHz ref | MHz ring |
 |---|---|---|---|---|---|---|---|

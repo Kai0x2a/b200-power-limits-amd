@@ -1,10 +1,20 @@
 # Experiment setup
 
-This file tells how `lm.cu` makes a burst of heavy work, where the clock probe is, and how we get the numbers.
+This file tells how the kernels make their load, where the clock probe is, and how we get the numbers.
+
+| Kernel | Binary | Config sets | Use |
+|---|---|---|---|
+| `burst.cu` | `build/burst` | all sets that are not listed below | Timed phases of MMA bursts, gaps and light work, with the clock probe. |
+| `schedule.cu` | `build/schedule` | `q*` | Fixed work: a phase ends when the SM completes its quota. |
+| `clock_domains.cu` | `build/clock_domains` | `dom*` | MMA on one SM, clock of each SM (the clock-domain map). |
+| `ridge/ridge.cu` | `build/ridge/ridge` | `ridge_*`, `below_*` | The ridge-point kernel (question 4). |
+| `ridge/producer_variants.cu` and copies | `build/ridge/<name>` | `belowb*`, `bx*` | Study kernels for the work below the ridge (`results/ridge_below.md`). |
+
+`common.cuh` holds the host code of the first three kernels. `ridge/host.cuh` holds the host code of the ridge kernels. `ptx.cuh` holds the PTX wrappers of all kernels.
 
 ## One launch, one schedule
 
-- One trial is one persistent launch of `lm.cu`. The launch has one CTA for each SM: 256 threads and 200 KB of shared memory.
+- One trial is one persistent launch of `burst.cu`. The launch has one CTA for each SM: 256 threads and 200 KB of shared memory.
 - A green context gives the launch n SMs (`cuDevSmResourceSplitByCount`). The driver can change n to the nearest SM count that it supports.
 - The config line gives a schedule of phases, for example `pat=G50,H500,G500`: 50 ms gap, 500 ms burst, 500 ms gap.
 - All CTAs start at one globaltimer value t0. Each warp compares globaltimer with the end of its phase, and then goes to the next phase.
@@ -21,9 +31,15 @@ This file tells how `lm.cu` makes a burst of heavy work, where the clock probe i
 
 ## Light work
 
-- Warps 2-7 of each CTA do the light work. `F` phases do FFMA with 4 independent chains for each lane.
-- `C` phases copy between two 8 GB buffers with `ld.global.cg` and `st.global.cs`. ncu shows that the copy is DRAM-bound for its first 50 ms.
+- Warps 2-7 of each CTA do the light work. The letter of the phase sets the kind:
+  - `F`: FFMA with 4 independent chains for each lane.
+  - `C`: copy between two 8 GB buffers with `ld.global.cg` and `st.global.cs`. ncu shows that the copy is DRAM-bound for its first 50 ms.
+  - `S`: `ld.shared.v4` reads from 64 KB of shared memory.
+  - `T`: `tcgen05.ld` reads from tensor memory.
+  - `L`: `ld.global.cg` reads from a 32 MB set that stays in L2.
+  - `P`: a pointer chase. One dependent HBM chain for each warp, over 2 GB.
 - Each warp counts its work units. Units per ms give the light-work speed.
+- `hr=none` stops the FFMA chain of the clock probe on all SMs, also on the tracer SMs. The probe still records the clock.
 
 ## The clock probe
 
@@ -54,8 +70,8 @@ The record times are different on each SM, thus the host puts each interval in a
 - A host thread reads NVML at 1 ms intervals: clock, power, temperature, and clocks-event reasons. The NVML energy counter gives the mean power of the launch.
 - For each 0.1 ms bin, the host keeps the median over the SMs of each clock domain and over all SMs.
 - A clock domain is a group of SMs with one clock. MMA on one SM decreased the clock of only 16 to 20 SMs, from 1963-1965 MHz to 1839-1853 MHz.
-- `smclock.cu` (config set `dom`, `analysis/clock_domains.py`) finds the domains. Each launch runs MMA on one SM, and the probe on each other SM measures its clock.
-  An SM is in the domain if its clock is less than 97 % of the fastest SM. Two runs on two GPUs found the same 8 domains, which are the `DOMS` table in `cap.cuh`.
+- `clock_domains.cu` (config set `dom`, `analysis/clock_domains.py`) finds the domains. Each launch runs MMA on one SM, and the probe on each other SM measures its clock.
+  An SM is in the domain if its clock is less than 97 % of the fastest SM. Two runs on two GPUs found the same 8 domains, which are the `DOMS` table in `common.cuh`.
 - The host writes one trace file for each launch: `float32 [9 series][2 values][bins]`. The values are the SM clock (MHz) and the probe FFMA rate.
 - The host writes one JSON row for each launch: the config, the phase times, the batch and work counts, the energy-counter power, and the NVML samples.
 - The analysis uses windows in ms after a phase starts. For each GPU, it calculates the median over all launches of one config. Each table cell shows the median over GPUs, with [min, max].
@@ -63,7 +79,7 @@ The record times are different on each SM, thus the host puts each interval in a
 
 ## Clock-domain map for each board
 
-- The boards do not all have the same map (job 24646, `results/clock_domains.md`). `cap.cuh` has two tables:
+- The boards do not all have the same map (job 24646, `results/clock_domains.md`). `common.cuh` has two tables:
   - `DOMS_A`: boards `9D`, `C3`. D0 has SMs 142-147.
   - `DOMS_B`: boards `1B`, `52`, `61`, `D1`, `DF`. SMs 144 and 145 are in D3, and SMs 146 and 147 are in D4.
 - `init_dev()` selects the table from the PCI bus. If the bus is not in the list, the program stops with an error.
@@ -71,9 +87,20 @@ The record times are different on each SM, thus the host puts each interval in a
 - The JSON row records `dom_variant` and the full map (`doms`).
 - Jobs before set `cdx` used `DOMS_A` on all boards. On variant B boards, do not compare the domain series of new jobs with old jobs.
 
+## Schedule kernel (`schedule.cu`)
+
+This kernel is for question 6 (`results/schedule_*.md`). It has the same MMA loop, copy loop and clock probe as `burst.cu`.
+
+- A phase ends when the SM completes its work quota, not at a time edge. Thus two schedules of the same work can be compared by total time and energy.
+- Each SM goes through the phase list on its own. The output row gives the time of the last SM, the energy, and for each phase the median time, the work and the median clock.
+- Phase tokens: `Hq<batches>` (MMA), `Cq<MB>` (copy), `Fq<units>` (FFMA), `Pq<hops>` (pointer chase), `G<ms>` (idle).
+- `Hp`, `Cp`, `Fp` and `Pp` take work from a shared pool (`pool=`) until the pool is empty.
+- With `nh=<n>` and `patb=`, blocks 0 to n-1 run `pat` and the other blocks run `patb`. This gives an SM split at the exact count n.
+- The pooled copy (each warp copies its own block) is about 30 % slower than the copy of the quota phases. Compare each schedule only with the sequential schedule of the same test.
+
 ## Ridge-point kernel (`ridge/ridge.cu`)
 
-This kernel is for question 4 only (`results/ridge.md`). It is not `lm.cu`, and it has no phases and no tracer SMs.
+This kernel is for question 4 only (`results/ridge.md`). It is not `burst.cu`, and it has no phases and no tracer SMs.
 
 - One persistent CTA for each SM (224 KB of shared memory) and 2 warps. The launch has one CTA for each SM of the GPU
   (148); the shared memory allows only one CTA on an SM. With n < 148 (config `n=`), the CTAs with an index of n or
@@ -90,15 +117,22 @@ This kernel is for question 4 only (`results/ridge.md`). It is not `lm.cu`, and 
 - Arms change only the MMA-warp loop. `naive` is the base loop. `opt` adds three changes: K (a compile-time MMA count and unrolled slots), L (a non-blocking test of the next slot), C2 (one commit for each 2 tiles). The other arms are the single changes and their pairs.
 - The kernel does not read the accumulators, so the numerical result is not checked.
 - `ridge.cu` uses the shared `ptx.cuh`. Its host helpers are in `ridge/host.cuh`: the NVML sampler, the device init and the
-  config parser from `cap.cuh`, without the clock-domain map, so the kernel runs on any B200.
+  config parser from `common.cuh`, without the clock-domain map, so the kernel runs on any B200.
 - The rate is sensitive to small changes in the MMA and producer loops. After a change to `ptx.cuh` or `ridge.cu`, compare
   the SASS of `ridge_kernel` (`cuobjdump -sass build/ridge/ridge`) with the SASS before the change.
-- `ridge/below.cu` (`build/ridge_below/below`) is a copy of `ridge.cu` for `results/ridge_below.md`. It adds producer
+- `ridge/producer_variants.cu` (`build/ridge/producer_variants`) is a copy of `ridge.cu` for `results/ridge_below.md`. It adds producer
   variants (`pv=`: the stop test once per 16 tiles, two 8 KB TMA boxes, a 1-D bulk copy, at most 6 / 3 / 1 loads in flight)
   and heater blocks (`h=`, `hdata=`: extra CTAs that run the MMA-only loop with no HBM loads, to lower the clock with the
   power cap). It builds only the arms naive and opt. `harness/run.sh` runs the `belowb*` sets with it.
-- `ridge/bx_<tag>.cu` (`build/ridge_bx/<tag>`) are copies of `below.cu` for phase C of `results/ridge_below.md`:
-  `ring` (ring size `s=`), `ts` (per-tile timestamps `ts=`), `box` (box size `box=`, L2 prefetch `pf=`, multicast `mc=`) and
-  `mp` (producer threads `np=`, CTAs per SM `cps=`, slots `ns=`). `harness/run.sh` runs the set `bx<tag>_*` with
-  `build/ridge_bx/<tag>` and the A/B reference sets `bx*_ref*` with `build/ridge_below/below`. `make below` builds all of
-  them. At their default settings their SASS must match `below.cu` (see each `results/ridge_below_<tag>.md`).
+- Four copies of `producer_variants.cu` are for phase C of `results/ridge_below.md`. Each adds one knob:
+
+  | Kernel | Knobs | Config sets | Result |
+  |---|---|---|---|
+  | `ridge/ring_size.cu` | ring size `s=` | `bxring*` | `results/ridge_below_ring.md` |
+  | `ridge/tile_timestamps.cu` | per-tile timestamps `ts=` | `bxts*` | `results/ridge_below_ts.md` |
+  | `ridge/tma_box.cu` | box size `box=`, L2 prefetch `pf=`, multicast `mc=` | `bxbox*` | `results/ridge_below_box.md` |
+  | `ridge/producer_threads.cu` | producer threads `np=`, CTAs per SM `cps=`, slots `ns=` | `bxmp*` | `results/ridge_below_mp.md` |
+
+  `harness/run.sh` runs the A/B reference sets `bx*_ref*` with `build/ridge/producer_variants`. `make below` builds all of
+  them. At their default settings their SASS must match `producer_variants.cu` (see each result file).
+- `ridge/producer_threads.cu` with `np=2` is the fix of the blog (two producer threads, A4).

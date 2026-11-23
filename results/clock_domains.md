@@ -83,7 +83,7 @@
 - Disjoint: True. SMs covered: 148 of 148.
 - Each MMA SM is in the domain it slows: True.
 - Same domain from every MMA SM in it: True.
-- Equal to DOMS_A / DOMS_B in kernel/cap.cuh: ['B'].
+- Equal to DOMS_A / DOMS_B in kernel/common.cuh: ['B'].
 - Cluster groups: 19. Each is inside one domain: True.
 
 ## Clock domains from MMA on one SM (job 24646, board 0000:52:00.0)
@@ -170,7 +170,7 @@
 - Disjoint: True. SMs covered: 148 of 148.
 - Each MMA SM is in the domain it slows: True.
 - Same domain from every MMA SM in it: True.
-- Equal to DOMS_A / DOMS_B in kernel/cap.cuh: ['B'].
+- Equal to DOMS_A / DOMS_B in kernel/common.cuh: ['B'].
 - Cluster groups: 19. Each is inside one domain: True.
 
 ## Clock domains from MMA on one SM (job 24646, board 0000:61:00.0)
@@ -257,7 +257,7 @@
 - Disjoint: True. SMs covered: 148 of 148.
 - Each MMA SM is in the domain it slows: True.
 - Same domain from every MMA SM in it: True.
-- Equal to DOMS_A / DOMS_B in kernel/cap.cuh: ['B'].
+- Equal to DOMS_A / DOMS_B in kernel/common.cuh: ['B'].
 - Cluster groups: 19. Each is inside one domain: True.
 
 ## Clock domains from MMA on one SM (job 24646, board 0000:9D:00.0)
@@ -344,7 +344,7 @@
 - Disjoint: True. SMs covered: 148 of 148.
 - Each MMA SM is in the domain it slows: True.
 - Same domain from every MMA SM in it: True.
-- Equal to DOMS_A / DOMS_B in kernel/cap.cuh: ['A'].
+- Equal to DOMS_A / DOMS_B in kernel/common.cuh: ['A'].
 - Cluster groups: 19. Each is inside one domain: True.
 
 ## Clock domains from MMA on one SM (job 24646, board 0000:C3:00.0)
@@ -431,7 +431,7 @@
 - Disjoint: True. SMs covered: 148 of 148.
 - Each MMA SM is in the domain it slows: True.
 - Same domain from every MMA SM in it: True.
-- Equal to DOMS_A / DOMS_B in kernel/cap.cuh: ['A'].
+- Equal to DOMS_A / DOMS_B in kernel/common.cuh: ['A'].
 - Cluster groups: 19. Each is inside one domain: True.
 
 ## Clock domains from MMA on one SM (job 24646, board 0000:D1:00.0)
@@ -518,7 +518,7 @@
 - Disjoint: True. SMs covered: 148 of 148.
 - Each MMA SM is in the domain it slows: True.
 - Same domain from every MMA SM in it: True.
-- Equal to DOMS_A / DOMS_B in kernel/cap.cuh: ['B'].
+- Equal to DOMS_A / DOMS_B in kernel/common.cuh: ['B'].
 - Cluster groups: 19. Each is inside one domain: True.
 
 ## Clock domains from MMA on one SM (job 24646, board 0000:DF:00.0)
@@ -605,7 +605,7 @@
 - Disjoint: True. SMs covered: 148 of 148.
 - Each MMA SM is in the domain it slows: True.
 - Same domain from every MMA SM in it: True.
-- Equal to DOMS_A / DOMS_B in kernel/cap.cuh: ['B'].
+- Equal to DOMS_A / DOMS_B in kernel/common.cuh: ['B'].
 - Cluster groups: 19. Each is inside one domain: True.
 
 ## Same map on every board?

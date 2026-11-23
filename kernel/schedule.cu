@@ -1,13 +1,13 @@
-// lq.cu: fixed-work schedule player for the B200 power-limit study (schedule test G4). SYNTHETIC, kernel-level.
-// Same MMA loop, copy loop and ruler as lm.cu, but a phase ends when this SM has done its WORK QUOTA, not at a time edge.
+// schedule.cu: fixed-work schedule player for the B200 power-limit study (schedule test G4). SYNTHETIC, kernel-level.
+// Same MMA loop, copy loop and ruler as burst.cu, but a phase ends when this SM has done its WORK QUOTA, not at a time edge.
 // So two schedules of the same total work can be compared by total time and energy.
 // One persistent launch on all SMs (one CTA per SM). Each SM walks the phase list on its own.
 //   warp 0  : MMA (Hq phases) and the timer for G phases.
-//   warp 1  : ruler. FFMA chain in Hq phases (hr=all, as in lm.cu) and always on the 8 tracer SMs; it keeps no ring,
+//   warp 1  : ruler. FFMA chain in Hq phases (hr=all, as in burst.cu) and always on the 8 tracer SMs; it keeps no ring,
 //             the per-phase clock comes from clock64 / globaltimer at the phase edges.
-//   warps 2-7: copy (Cq phases): 16 x 512 B per warp step, ld.cg / st.cs over 2 x 8 GB (DRAM-bound, as lm.cu kind C).
-//             FFMA (Fq/Fp): 4 chains x 256 FFMA per lane per unit (as lm.cu kind F). Chase (Pq/Pp): one dependent HBM chain
-//             per warp, 8 hops per step over 2 GB (as lm.cu kind P). Fq quota in units, Pq quota in hops (per SM).
+//   warps 2-7: copy (Cq phases): 16 x 512 B per warp step, ld.cg / st.cs over 2 x 8 GB (DRAM-bound, as burst.cu kind C).
+//             FFMA (Fq/Fp): 4 chains x 256 FFMA per lane per unit (as burst.cu kind F). Chase (Pq/Pp): one dependent HBM chain
+//             per warp, 8 hops per step over 2 GB (as burst.cu kind P). Fq quota in units, Pq quota in hops (per SM).
 // Config lines on stdin, key=val: name= round= ev= data=urand|zero reset_s=2 hr=all|tracer
 //   pat=<tokens>, comma-separated: Hq<batches per SM>, Cq<MB per SM>, G<ms> (idle), <k>x<A>:<B> (k pairs),
 //   Hp / Cp / Fp / Pp = take work from a shared pool (pool=<H batches>:<C MB>[:<F units>:<P hops>], totals) until it is empty.
@@ -18,14 +18,14 @@
 #include <iostream>
 #include <cstring>
 #include "ptx.cuh"
-#include "cap.cuh"
+#include "common.cuh"
 using namespace cap;
 
 constexpr int NT = 256, BBYTES = 32768, ABYTES = 16384, SMEM_BYTES = 200 * 1024, MAXQ = 512, QREC = 5;   // rec: t_end, clk_end, work, -, -
 enum { Q_G = 0, Q_H = 1, Q_C = 2, Q_HP = 3, Q_CP = 4, Q_F = 5, Q_FP = 6, Q_P = 7, Q_PP = 8 };
 constexpr u64 HGRAB = 64, CGRAB = 1ull << 20;   // pool grab size: 64 MMA batches, 1 MB of copy (r+w bytes)
 constexpr u64 FGRAB = 16, PGRAB = 256;          // pool grab size: 16 FFMA units, 256 chase hops (per warp)
-constexpr u64 CH_LINES = 1ull << 24;            // pointer chase: 2^24 lines of 128 B = 2 GB, full-period LCG chain (as lm.cu)
+constexpr u64 CH_LINES = 1ull << 24;            // pointer chase: 2^24 lines of 128 B = 2 GB, full-period LCG chain (as burst.cu)
 DEVI u64 gt_w() { return __shfl_sync(0xffffffffu, gt(), 0); }
 constexpr size_t CBYTES = 8ull << 30;
 
@@ -35,7 +35,7 @@ struct Params {
   u64* t0; volatile u64* h_t0; volatile int* h_flag; u64* rec; u64* rec0; float* sink;
 };
 
-__global__ void __launch_bounds__(NT, 1) lqk(const __grid_constant__ Params p) {
+__global__ void __launch_bounds__(NT, 1) schedule_kernel(const __grid_constant__ Params p) {
   extern __shared__ uint8_t smem_raw[];
   uint8_t* smem = (uint8_t*)(((uintptr_t)smem_raw + 1023) & ~(uintptr_t)1023);
   uint8_t* Bs = smem; uint8_t* As = smem + BBYTES;
@@ -111,14 +111,14 @@ __global__ void __launch_bounds__(NT, 1) lqk(const __grid_constant__ Params p) {
     const int nw = NT - 64, gw = b * (nw / 32) + (w - 2), gnw = gridDim.x * (nw / 32); u64 it = 0;
     float f0 = 1.0f + lane * 1e-3f, f1 = f0 + 0.1f, f2 = f0 + 0.2f, f3 = f0 + 0.3f; const float fa = 0.999999f, fb = 1e-6f;
     uint32_t chi = (uint32_t)(hash32((unsigned)gw * 2654435761u + 99u) & (CH_LINES - 1));
-    auto fstep = [&]() {   // one FFMA unit (as lm.cu K_FFMA)
+    auto fstep = [&]() {   // one FFMA unit (as burst.cu K_FFMA)
 #pragma unroll 1
       for (int s = 0; s < 4; s++) {
 #pragma unroll
         for (int k = 0; k < 64; k++) { asm volatile("fma.rn.f32 %0, %0, %1, %2;" : "+f"(f0) : "f"(fa), "f"(fb)); asm volatile("fma.rn.f32 %0, %0, %1, %2;" : "+f"(f1) : "f"(fa), "f"(fb));
           asm volatile("fma.rn.f32 %0, %0, %1, %2;" : "+f"(f2) : "f"(fa), "f"(fb)); asm volatile("fma.rn.f32 %0, %0, %1, %2;" : "+f"(f3) : "f"(fa), "f"(fb)); }
       } };
-    auto pstep = [&]() {   // 8 chase hops (as lm.cu K_CHASE)
+    auto pstep = [&]() {   // 8 chase hops (as burst.cu K_CHASE)
       if (lane == 0) {
 #pragma unroll
         for (int j = 0; j < 8; j++) asm volatile("ld.global.cg.u32 %0, [%1];" : "=r"(chi) : "l"(p.chase + (u64)chi * 32));
@@ -196,7 +196,7 @@ __global__ void __launch_bounds__(NT, 1) lqk(const __grid_constant__ Params p) {
   if (w == 0) tmem_dealloc(s_tmem, 256);
 }
 
-// pointer-chase chain (as lm.cu): line i (128 B) holds the next line index of a full-period LCG mod 2^24
+// pointer-chase chain (as burst.cu): line i (128 B) holds the next line index of a full-period LCG mod 2^24
 __global__ void fill_chase(uint32_t* c) {
   for (u64 i = (u64)blockIdx.x * blockDim.x + threadIdx.x; i < CH_LINES; i += (u64)gridDim.x * blockDim.x)
     c[i * 32] = (uint32_t)((1664525ull * i + 1013904223ull) & (CH_LINES - 1));
@@ -234,7 +234,7 @@ static bool parse_q(const std::string& s, std::vector<int>& kinds, std::vector<u
 
 int main() {
   Dev D = init_dev(); const int nsm = D.nsm;
-  CK(cudaFuncSetAttribute(lqk, cudaFuncAttributeMaxDynamicSharedMemorySize, SMEM_BYTES));
+  CK(cudaFuncSetAttribute(schedule_kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, SMEM_BYTES));
   Params P0; memset(&P0, 0, sizeof P0);
   u64* d_t0; CK(cudaMalloc(&d_t0, 8)); P0.t0 = d_t0;
   int* d_kind; CK(cudaMalloc(&d_kind, 2 * MAXQ * 4)); u64* d_q; CK(cudaMalloc(&d_q, 2 * MAXQ * 8)); u64* d_pool; CK(cudaMalloc(&d_pool, 32));
@@ -276,7 +276,7 @@ int main() {
     const double hr = now_s(); auto rs = nv.summary(hr - 0.1, hr);
     *h_flag = 0; nv.clear();
     const u64 e0 = nv.energy_mj(); const double he0 = now_s();
-    lqk<<<nsm, NT, SMEM_BYTES, full.sA>>>(p); CK(cudaGetLastError());
+    schedule_kernel<<<nsm, NT, SMEM_BYTES, full.sA>>>(p); CK(cudaGetLastError());
     const double tw = now_s();
     while (*h_flag == 0) if (now_s() - tw > 10) { fprintf(stderr, "kernel did not start\n"); return 1; }
     CK(cudaStreamSynchronize(full.sA));

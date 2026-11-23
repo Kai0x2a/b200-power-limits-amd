@@ -4,7 +4,7 @@ Question (phase C of `results/ridge_below.md`): the ridge kernel has a per-SM fl
 TMA tile at n = 8-64 SMs. How many loads are really in flight, how long does a load take under full load, and does the
 producer thread wait on the ring (empty barrier) or spend its time issuing?
 
-- Kernel: `kernel/ridge/bx_ts.cu` (build `build/ridge_bx/ts`), a copy of `kernel/ridge/below.cu` with the key `ts=`.
+- Kernel: `kernel/ridge/tile_timestamps.cu` (build `build/ridge/tile_timestamps`), a copy of `kernel/ridge/producer_variants.cu` with the key `ts=`.
 - Sets: `harness/configs.py` (`bxts_smoke`, `bxts`, `bxts_ref`; seeds 650, 660, 670). Script: `analysis/ridge_below_ts.py`.
 - Data: the rows `bxts*_<job>_r*.jsonl` in `LM_DATA` (jobs 25142, 25146, 25151;
   `LM_DATA=<your data dir> JOB_BXTS=25151 JOB_BXTS_REF=25151 python3 ridge_below_ts.py`). With `LM_OUT` set, the kernel
@@ -30,7 +30,7 @@ producer thread wait on the ring (empty barrier) or spend its time issuing?
    The first version (v1, clocks read on every tile, 1 in 16 sampling) was slowed by 7-9 % and gave the same in-flight
    count (2.95-3.0) and load time (1790-2070); so the finding in 1 and 2 does not depend on the size of the slowdown.
    An unperturbed kernel at 438 cycles per tile with a load time of about 1700-1960 cycles would hold about 4 loads.
-5. **ts = 0 is the same code as `below.cu` and the same speed** (SASS and A/B below).
+5. **ts = 0 is the same code as `producer_variants.cu` and the same speed** (SASS and A/B below).
 
 ## Method
 
@@ -48,10 +48,10 @@ producer thread wait on the ring (empty barrier) or spend its time issuing?
   tiles / tiles between them (producer clock).
 - Rows: naive I = 0 and opt I = 128 at (a) n = 32 zero (no cap), (b) n = 32 + h = 116 urand heater (stream zero; the heater
   caps the clock to about 1530-1570 MHz), (c) n = 148 urand (cap), (d) n = 148 zero (HBM bound, no cap); opt I = 192 at (c).
-  Each with ts = 0 and ts = 1 (adjacent). `bxts_ref`: the ts = 0 keys on `build/ridge_below/below` (same job, same boards).
+  Each with ts = 0 and ts = 1 (adjacent). `bxts_ref`: the ts = 0 keys on `build/ridge/producer_variants` (same job, same boards).
   Extra rows `bxts_s8`: n = 32 zero with tss = 8. 2 rounds (ABBA).
 
-### SASS check (ts = 0 against `build/ridge_below/below`, same template arguments)
+### SASS check (ts = 0 against `build/ridge/producer_variants`, same template arguments)
 
 Compared all 35 `ridge_kernel` instantiations, registers renamed by first use, branch targets made relative.
 For the kernels used here (naive, opt k = 2 and k = 3, pv = 0) the MMA loop and the producer loop are identical. The

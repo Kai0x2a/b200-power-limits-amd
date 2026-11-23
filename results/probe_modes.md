@@ -1,6 +1,6 @@
 # G0: clock-probe overhead
 
-Knob: probe mode (hr = all / tracer / none); gap probe (sparse / quiet); ring interval. Control: hr=none, same burst, same n, same data; zero-data twin separates contention from power. Job 24634. Script: analysis/g0_probe.py.
+Knob: probe mode (hr = all / tracer / none); gap probe (sparse / quiet); ring interval. Control: hr=none, same burst, same n, same data; zero-data twin separates contention from power. Job 24634. Script: analysis/probe_modes.py.
 
 ## (a) MMA overhead of the probe vs no probe, per window: batches(arm) / batches(none) - 1, % (median [min, max] over boards)
 

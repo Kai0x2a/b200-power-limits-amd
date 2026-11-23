@@ -4,7 +4,7 @@ Question: the ridge kernel has a per-SM floor of about 430 (TMA only) to 440 (op
 (`results/ridge_below.md`). Is that the issue loop of the one producer thread (software, avoidable), or the SM hardware
 (TMA unit, smem fill, network port)?
 
-- Script: `analysis/ridge_below_mp.py` (full output at the end). Kernel: `kernel/ridge/bx_mp.cu` (`make build/ridge_bx/mp`).
+- Script: `analysis/ridge_below_mp.py` (full output at the end). Kernel: `kernel/ridge/producer_threads.cu` (`make build/ridge/producer_threads`).
   Configs: `harness/configs.py` (sets bxmp, bxmp_ref, bxmp_smoke). Data: the rows of job 25150 in `LM_DATA`
   (`LM_DATA=<your data dir> JOB_BXMP_REF=25150 python3 ridge_below_mp.py`; see `analysis/ridge_below_data.py`).
 - The mechanism and the fix are summarized in `results/ridge_below.md`.
@@ -49,7 +49,7 @@ Question: the ridge kernel has a per-SM floor of about 430 (TMA only) to 440 (op
 
 ## Method
 
-- **bx_mp.cu** = below.cu plus: `np=1|2` (template NP): np = 2 adds a producer thread, thread 64 in an extra warp (CTA of 96
+- **producer_threads.cu** = producer_variants.cu plus: `np=1|2` (template NP): np = 2 adds a producer thread, thread 64 in an extra warp (CTA of 96
   threads; the MMA warp is still warp 1 only: TMEM alloc/dealloc and the MMA role run on tid 32-63). Producer k issues
   tiles t % 2 == k with the same ring, the same barriers and the same `full` expect_tx; the stop count is the minimum of both
   producers' first not-issued tile (shared atomicMin). `ns=` (template S): ring slots per CTA (12; 6 for I = 0, where the
@@ -58,13 +58,13 @@ Question: the ridge kernel has a per-SM floor of about 430 (TMA only) to 440 (op
   CTA lands on the free slot; dynamic smem is the full 225 KB for cps = 1 (one CTA per SM) and the CTA size (99 KB) for
   cps = 2. The cuda occupancy API says 1 CTA/SM for these kernels; the measured count is 2 (JSON `cps_min` / `cps_max`,
   per SM with traffic) and the 2 CTAs split the bytes 0.996-1.000. n = number of SMs; cycles per tile are per SM
-  (both CTAs). Rows without `cps=` use the below.cu block selection (b < n).
-- **SASS check** (default np = 1, S = 12 against `build/ridge_below/below`, same V, NK, PV): the MMA loops (UTCHMMA
+  (both CTAs). Rows without `cps=` use the producer_variants.cu block selection (b < n).
+- **SASS check** (default np = 1, S = 12 against `build/ridge/producer_variants`, same V, NK, PV): the MMA loops (UTCHMMA
   windows) are identical in naive, opt I = 128 and opt I = 192 (0 differences, register names normalized). The naive producer
   loop is identical (64 instructions). The opt producer loops have 64 vs 66 instructions in the loop with a small change
   of the mix of address / integer ops (a few IMAD / LEA / R2UR / UIADD3; the same TMA, barrier and timer instructions). The
   setup code differs (the cps selection).
-- **A/B** (same job, same 4 boards, n = 148, bxmp_ab on bx_mp default against bxmp_ref on below pv = 0): per-board rate
+- **A/B** (same job, same 4 boards, n = 148, bxmp_ab on producer_threads default against bxmp_ref on below pv = 0): per-board rate
   difference -0.01 / 0.00 (naive I = 0 urand / zero), +0.21 [0.08, 0.35] (opt 128 urand), 0.00 (opt 128 zero), +0.26 [0.00, 0.47]
   (opt 192 urand), +0.01 (opt 192 zero) %. Required: within 1 %. Passed.
 - Rows: variant A (np = 1, 2; naive I = 0, opt 128, 192), variant B (cps / ns / np as in the tables), conditions n = 32 zero,
@@ -94,14 +94,14 @@ Question: the ridge kernel has a per-SM floor of about 430 (TMA only) to 440 (op
   a different consumer loop, other SM sets.
 - opt with 2 CTAs and 4 slots each is ring-limited (latency), so it does not show the hardware limit; opt at 2 x 6 slots does
   not fit in smem (32 KB B tile per CTA).
-- Correctness of the data was not checked (as in below.cu); np = 2 and cps = 2 change the order of the loads only.
+- Correctness of the data was not checked (as in producer_variants.cu); np = 2 and cps = 2 change the order of the loads only.
 - 4 boards, one node.
 
 # Script output: python ridge_below_mp.py
 
 # mp: job 25150, boards 1B, 52, 61, 9D, hangs 0
 
-## A/B: bxmp_ab (build/ridge_bx/mp, defaults) against bxmp_ref (build/ridge_below/below pv = 0), n = 148
+## A/B: bxmp_ab (build/ridge/producer_threads, defaults) against bxmp_ref (build/ridge/producer_variants pv = 0), n = 148
 
 | arm | I | data | rate ref | rate mp | mp / ref - 1, % per board: median [min, max] | MHz ref | MHz mp |
 |---|---|---|---|---|---|---|---|

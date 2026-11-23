@@ -132,7 +132,7 @@ of `P_W` (see "What the columns measure"); the 1 s NVML average was 994-1002 W i
    tile) and the loop alone are below the measured 450-457 cycles per tile, and the HBM time at 1160 MHz (I = 128) is
    about 382 cycles. A TMA-only stream with urand keeps 7.36 TB/s, but at about 1950 MHz, not at 1000-1160 MHz.
    The gap is the issue rate of the single producer thread of `ridge.cu`: one 16 KB tile each 430-440 SM cycles,
-   fixed in SM cycles (`results/ridge_below.md`). A study kernel with two producer threads (`kernel/ridge/bx_mp.cu`,
+   fixed in SM cycles (`results/ridge_below.md`). A study kernel with two producer threads (`kernel/ridge/producer_threads.cu`,
    job 25154) gets 99.5 % (I = 128) and 99.9 % (I = 192) of the roofline at the row clock. Its rate rises only by
    6.6 % and 1.8 %, because the cap lowers the clock (1161 to 710 MHz, 1029 to 883 MHz). At I >= 256 it is within
    1 % of `ridge.cu`, so points 2-4 do not change.

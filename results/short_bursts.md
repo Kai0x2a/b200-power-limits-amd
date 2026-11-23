@@ -1,6 +1,6 @@
 # G2: short-burst timer
 
-Knob: burst length T (G2a); gap length g (G2b). Control: zero-data twin (G2a); FFMA after reset (G2a'); one continuous 300 ms burst (G2b, g = 0). Job 24635. Script: analysis/t2_timer.py.
+Knob: burst length T (G2a); gap length g (G2b). Control: zero-data twin (G2a); FFMA after reset (G2a'); one continuous 300 ms burst (G2b, g = 0). Job 24635. Script: analysis/short_bursts.py.
 
 ## G2a n=148: gap clock, urand minus zero twin (MHz), by time since burst start (only windows after the burst end)
 

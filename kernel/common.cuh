@@ -1,4 +1,4 @@
-// cap.cuh: shared host/device helpers for the power-limit microbenchmarks (header only).
+// common.cuh: shared host/device helpers for the power-limit microbenchmarks (header only).
 // Sources: burst/burstgemm.cu (green contexts, GPC map, DOMS, probe), refcheck/refclk.cu (normal fill, NVML power,
 // host<->globaltimer offset). Build: nvcc -gencode arch=compute_100a,code=sm_100a -O3 -std=c++17 ... -lnvidia-ml -lcuda
 #pragma once
@@ -166,7 +166,7 @@ inline Dev init_dev() {
     for (auto& ch : id) ch = (char)toupper(ch);
     static const std::set<std::string> VA = {"9D", "C3"}, VB = {"1B", "52", "61", "D1", "DF"};
     if (VA.count(id)) D.variant = 'A'; else if (VB.count(id)) D.variant = 'B';
-    else { fprintf(stderr, "unknown board bus=%s: no clock-domain map (add it to DOMS_A/DOMS_B in cap.cuh)\n", D.bus); exit(1); }
+    else { fprintf(stderr, "unknown board bus=%s: no clock-domain map (add it to DOMS_A/DOMS_B in common.cuh)\n", D.bus); exit(1); }
   }
   D.doms = D.variant == 'A' ? DOMS_A : DOMS_B;
   D.dom_of.assign(256, -1); for (size_t d = 0; d < D.doms.size(); d++) for (int x : D.doms[d]) D.dom_of[x] = (int)d;

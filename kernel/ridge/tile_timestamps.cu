@@ -1,16 +1,27 @@
-// bx_box.cu: phase C "box" of results/ridge_below.md (cost per TMA operation against cost per byte). A copy of below.cu with:
-//   - box=<rows> (32 / 64 / 128 / 256): TMA box rows (inner dim stays 64 bf16 = 128 B, SW128). 16 KB per slot is 128 / box
-//     boxes (4 x 32, 2 x 64, 1 x 128). box=256 makes the slot 32 KB (one box), the ring 6 slots (12 x 16 KB of smem); the MMA
-//     side then handles two 128-row tiles per slot (opt arms and I = 0; naive I > 0 is not built for it).
-//   - pf=1: the producer issues cp.async.bulk.prefetch.tensor.2d.L2 (same boxes, no bytes into the SM, no mbarrier) in a loop,
-//     bounded by the stop test (a timer read per 16 slots). I = 0 only. The MMA warp does not run. The rate is the issue rate
-//     (bytes requested); a prefetch has no back-pressure from the SM data path.
-//   - mc=1: cluster of 2 CTAs, box 64; the two CTAs of a pair walk the same region (n even); each issues one of the two 64-row
-//     boxes of a tile with .multicast::cluster (mask 3), so each SM gets 16 KB per tile with one TMA op per tile (the pair
-//     fetches each tile from L2/HBM once). empty[] has count 2 (the MMA commit / plain arrive goes to both CTAs). At the end
-//     the CTAs drain 3 ms past the stop time and sync (consumers and producers use a timeout instead of the exact stop tile).
-//   - the producer variants PV 1-6 of below.cu are removed (PV 0 only), the heater blocks stay (h=0 here).
-// Built only as build/ridge_bx/box (arms naive and opt). ridge.cu and below.cu are not changed.
+// tile_timestamps.cu: phase C experiment "ts" of results/ridge_below_ts.md. A copy of producer_variants.cu with one new config key:
+//   ts=0 (default): the kernel is the same code as producer_variants.cu (template parameter TS = 0, the new code is compiled out).
+//   ts=1: per-tile timestamps (clock64) on 1 tile in 2^tss (key tss, default 6 = 1 in 64; the first run used 1 in 16 and cost 6 %), after the window start (the first CAP = 4096 samples per block,
+//         then stop). Only for pv = 0, naive (I >= 0) and opt (I = 128, 192). Per sampled tile t:
+//           c1 = producer: start of the iteration (before the empty-slot wait)
+//           c2 = producer: after the empty wait returned
+//           c3 = producer: after the TMA issue (expect_tx + load) returned
+//           c4 = consumer: after the full-barrier wait for tile t returned (MMA warp; for I = 0 the same loop thread)
+//           inf = producer, after c3: bit d-1 set if tile t - d (d = 1..11) has not completed its load (test_wait on full[]);
+//                 popcount + 1 (the tile t itself) = loads in flight at the issue of tile t.
+//         The record (8 x u64) is written to a per-block device buffer (global); the host prints per-row summary fields
+//         (ts_*) in the JSON and, if LM_OUT is set, writes the raw records of 2 blocks to $LM_OUT/ts_<LM_TAG>_<row>.bin.
+// Original header of producer_variants.cu follows.
+// producer_variants.cu: phase B of results/ridge_below.md (the loss below the ridge). A copy of ridge.cu (commit 014c66f) with:
+//   - producer variants (template PV; P0 = the ridge.cu producer):
+//       PV 1 = PT : the stop test (globaltimer read) once per 16 tiles, not on each tile
+//       PV 2 = PH : two TMA boxes of 64 rows (8 KB each) per slot, the same 16 KB and the same smem layout
+//       PV 3 = P1D: one 1-D cp.async.bulk of 16 KB contiguous bytes per slot (no tensor map; smem not swizzled,
+//                   the MMA timing does not depend on the values)
+//       PV 4, 5, 6 = D6, D3, D1: at most D = 6, 3, 1 loads in flight (before the load of tile t the producer waits for
+//                   full[t - D]); the ring and the MMA side are unchanged. D1 = one load at a time (the load latency).
+//   - heater blocks (config h=<int> hdata=zero|urand): blocks n <= b < n + h run the I = inf MMA loop (no HBM loads) on
+//     their own SMs. They load the chip to set the power cap (the clock) without HBM traffic. Only blocks b < n count.
+// Built only as build/ridge/producer_variants (arms naive and opt). ridge.cu is not changed.
 // ridge.cu: the power cap at the ridge point, with a naive and an optimized MMA issue loop (B200, sm_100a, bf16).
 // Results: results/ridge.md. Setup: kernel/README.md (section "Ridge-point kernel"). Main arm: opt.
 //
@@ -62,19 +73,8 @@ constexpr int SMEM_BYTES = BBYTES + S * TILE + 1024;
 constexpr int ROWS = 262144, COLS = 8192;   // 4 GB buffer viewed as bf16 [ROWS][COLS] (16 KB per row)
 constexpr int NT = 64;                      // 2 warps: warp 0 = producer (thread 0) + probe (thread 1), warp 1 = MMA
 constexpr int TICK = 16;                    // tiles per window-counter update (one timer read per 16 tiles)
+constexpr int CAP = 4096;                   // ts: samples per block
 constexpr int XK = 2, XL = 4, XC2 = 8;      // arm bits
-DEVI void cluster_sync() { asm volatile("barrier.cluster.arrive.release.aligned;\n barrier.cluster.wait.acquire.aligned;" ::: "memory"); }
-DEVI uint32_t cta_rank() { uint32_t r; asm volatile("mov.u32 %0, %%cluster_ctarank;" : "=r"(r)); return r; }
-DEVI void arrive_remote(uint64_t* bar, uint32_t rank) {   // arrive (CUTLASS form) on the barrier at the same offset in CTA rank
-  asm volatile("{\n .reg .b32 ra;\n mapa.shared::cluster.u32 ra, %0, %1;\n mbarrier.arrive.shared::cluster.b64 _, [ra];\n}\n" :: "r"(smem_u32(bar)), "r"(rank) : "memory");
-}
-DEVI void tma_load_2d_mc(void* dst, const CUtensorMap* tm, uint64_t* bar, int c0, int c1, uint16_t mask) {
-  asm volatile("cp.async.bulk.tensor.2d.shared::cluster.global.mbarrier::complete_tx::bytes.multicast::cluster [%0], [%1, {%3, %4}], [%2], %5;"
-               :: "r"(smem_u32(dst)), "l"((uint64_t)tm), "r"(smem_u32(bar)), "r"(c0), "r"(c1), "h"(mask) : "memory");
-}
-DEVI void umma_commit_mc_w(uint64_t* bar, uint16_t mask) {
-  asm volatile("{\n .reg .pred e;\n elect.sync _|e, 0xffffffff;\n @e tcgen05.commit.cta_group::1.mbarrier::arrive::one.shared::cluster.multicast::cluster.b64 [%0], %1;\n}\n" :: "r"(smem_u32(bar)), "h"(mask) : "memory");
-}
 
 struct Params {
   CUtensorMap tm;
@@ -82,9 +82,17 @@ struct Params {
   long long dur_ns, win_a_ns, win_b_ns;
   u64* t0; volatile int* h_flag;
   u64* blk;                                 // per block: [0] flop [1] bytes [2] mma cycles [3] mma ns [4] smid [5]/[6] probe cycles/ns
-  CUtensorMap tm2, tm3, tm4;                // boxes of 64, 32, 256 rows (tm = 128)
+  CUtensorMap tm2;                          // PH: box of 64 rows
+  const uint8_t* buf;                       // P1D: the HBM buffer
   int n_heat, hdata;                        // heater blocks and their smem data
+  int ts_shift;                             // ts=1: one tile in 2^ts_shift is sampled (key tss, default 6 = 1 in 64)
+  u64* ts;                                  // ts=1: per block CAP records of 8 u64 [t+1, c1, c2, c3, c4, tc+1, inf, packed(c2b-c2 | c2c-c2b<<24 | c3-c2c<<44)]
 };
+DEVI void bulk_load_1d(void* dst, const void* src, uint32_t bytes, uint64_t* bar) {
+  asm volatile("cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3];"
+               ::"r"(smem_u32(dst)), "l"(src), "r"(bytes), "r"(smem_u32(bar)) : "memory");
+}
+
 __device__ __forceinline__ u64 gt() { u64 t; asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t)); return t; }
 DEVI u64 gt_w() { return __shfl_sync(0xffffffffu, gt(), 0); }   // warp-uniform time
 __host__ __device__ __forceinline__ unsigned hash32(unsigned x) { x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16; return x; }
@@ -102,10 +110,9 @@ DEVI bool mbar_test_wait(uint32_t addr, uint32_t parity) {   // non-blocking tes
 }
 
 // ---------------- MMA warp (all 32 lanes run it; elect.sync inside the issue picks one lane)
-template <int V, int NK, int SB, int MODE>
+template <int V, int NK, int TS>
 __device__ __forceinline__ void mma_role(const Params& p, uint8_t* smem, uint32_t tm, uint64_t* full, uint64_t* empty, uint64_t* fin,
-                                         volatile int* s_stop, volatile int* s_nissued, u64 tend, u64 w0, u64 w1, bool heat, uint32_t peer) {
-  constexpr int NS = S / SB;                                      // logical slots (SB = 16 KB tiles per slot)
+                                         volatile int* s_stop, volatile int* s_nissued, volatile int* s_ts0, u64 tend, u64 w0, u64 w1, bool heat) {
   uint8_t* Bs = smem; uint8_t* As = smem + BBYTES;
   const int b = blockIdx.x;
   constexpr uint32_t idesc = make_idesc_bf16(128, 256);
@@ -118,6 +125,16 @@ __device__ __forceinline__ void mma_role(const Params& p, uint8_t* smem, uint32_
     if (now >= w0 && now < w1) { cF += f; cB += by; if (!in) { in = true; c0 = clock64(); g0 = now; } c1 = clock64(); g1 = now; }
   };
   uint32_t acc = 0;
+  auto ts_c4 = [&](int t) {                                       // ts=1: the full wait of tile t returned (1 tile in 16)
+    if constexpr (TS) {
+      if ((t & ((1 << p.ts_shift) - 1)) == 0) {
+        const int t0s = *s_ts0;
+        if (t0s >= 0 && t >= t0s && ((t - t0s) >> p.ts_shift) < CAP && (threadIdx.x & 31) == 0) {
+          u64* r = p.ts + ((size_t)b * CAP + ((t - t0s) >> p.ts_shift)) * 8; r[4] = (u64)clock64(); r[5] = (u64)t + 1;
+        }
+      }
+    }
+  };
   if (heat || p.I < 0) {
     // I = inf (also the heater blocks): batches of 64 MMAs on the resident A slot 0, two batches in flight (commit to empty[0] / empty[1])
     const uint64_t ad = make_sdesc_k_sw128(smem_u32(As));
@@ -138,16 +155,16 @@ __device__ __forceinline__ void mma_role(const Params& p, uint8_t* smem, uint32_
     // I = 0: TMA only; release each slot with a plain arrive (the naive loop shape, no MMA)
     int nt = 0;
     for (int t = 0;; t++) {
-      const int s = t % NS; const uint32_t fa = smem_u32(&full[s]), par = (t / NS) & 1;
+      const int s = t % S; const uint32_t fa = smem_u32(&full[s]), par = (t / S) & 1;
       bool got;
       for (;;) {
         got = __shfl_sync(0xffffffffu, (int)mbar_try_wait(fa, par), 0);
-        if (got || __shfl_sync(0xffffffffu, (int)(*s_stop && (t >= *s_nissued || (MODE == 2 && gt() > tend + 100000ull))), 0)) break;
+        if (got || __shfl_sync(0xffffffffu, (int)(*s_stop && t >= *s_nissued), 0)) break;
       }
       if (!got) break;
+      ts_c4(t);
       mbar_arrive_w(&empty[s]);
-      if constexpr (MODE == 2) { if ((threadIdx.x & 31) == 0) arrive_remote(&empty[s], peer); }
-      if (++nt == TICK) { tick(0, (u64)TICK * TILE * SB); nt = 0; }
+      if (++nt == TICK) { tick(0, (u64)TICK * TILE); nt = 0; }
     }
   } else {
     // I > 0: the study loop. Without K: the naive shape (t % S, Bresenham n). With K: n = NK, unrolled slots.
@@ -160,20 +177,22 @@ __device__ __forceinline__ void mma_role(const Params& p, uint8_t* smem, uint32_
       bool got;
       for (;;) {
         got = __shfl_sync(0xffffffffu, (int)mbar_try_wait(fa, par), 0);
-        if (got || __shfl_sync(0xffffffffu, (int)(*s_stop && (t >= *s_nissued || (MODE == 2 && gt() > tend + 100000ull))), 0)) break;
+        if (got || __shfl_sync(0xffffffffu, (int)(*s_stop && t >= *s_nissued), 0)) break;
       }
+      if (got) ts_c4(t);
       return got;
     };
-    auto finish = [&](int s, int s2, uint32_t par2, int n) {        // after the MMAs of the tile in slot s
-      if constexpr (bL) pre = __shfl_sync(0xffffffffu, (int)mbar_test_wait(smem_u32(&full[s2]), par2), 0);
-      if constexpr (MODE == 2) { if (!bC2 || (s & 1)) umma_commit_mc_w(&empty[s], 3); }
-      else if constexpr (bC2) { if (s & 1) umma_commit_w(&empty[s]); }   // odd slot: one commit covers the pair (s - 1, s)
+    auto finish = [&](int s, int s2, uint32_t par2, int n, int tt) {        // after the MMAs of the tile in slot s
+      if constexpr (bL) {
+        pre = __shfl_sync(0xffffffffu, (int)mbar_test_wait(smem_u32(&full[s2]), par2), 0);
+        if constexpr (TS) { if (pre) ts_c4(tt + 1); }                // ts: the look-ahead test passed for tile tt + 1 (its wait is skipped)
+      }
+      if constexpr (bC2) { if (s & 1) umma_commit_w(&empty[s]); }   // odd slot: one commit covers the pair (s - 1, s)
       else umma_commit_w(&empty[s]);
-      pf += n * fl_mma; pb += (u64)TILE * SB;                                  // count in registers, one timer read per 16 tiles
+      pf += n * fl_mma; pb += TILE;                                  // count in registers, one timer read per 16 tiles
       if (++nt == TICK) { tick(pf, pb); pf = 0; pb = 0; nt = 0; }
     };
     if constexpr (!bK) {
-     if constexpr (SB == 1) {
       int qacc = 0;
       for (int t = 0;; t++) {
         const int s = t % S;
@@ -183,23 +202,19 @@ __device__ __forceinline__ void mma_role(const Params& p, uint8_t* smem, uint32_
         const uint64_t ad = make_sdesc_k_sw128(smem_u32(As + s * TILE));
 #pragma unroll 1
         for (int j = 0; j < n; j++) { const int k = j & 3; umma_bf16_ss_w(tm, ad + 2 * k, bd + 2 * k, idesc, acc); acc = 1; }
-        finish(s, (t + 1) % S, ((t + 1) / S) & 1, n);
+        finish(s, (t + 1) % S, ((t + 1) / S) & 1, n, t);
       }
-     }
     } else {
       const uint64_t ad0 = make_sdesc_k_sw128(smem_u32(As));
       uint32_t par = 0;
       for (int r = 0;; r++) {
 #pragma unroll
-        for (int s = 0; s < NS; s++) {                               // compile-time slot
-          if (!wait_full(s, par, r * NS + s)) goto done;
+        for (int s = 0; s < S; s++) {                                // compile-time slot
+          if (!wait_full(s, par, r * S + s)) goto done;
+          const uint64_t ad = ad0 + (uint64_t)(s * (TILE >> 4));
 #pragma unroll
-          for (int q = 0; q < SB; q++) {                             // SB tiles of 128 rows per slot
-            const uint64_t ad = ad0 + (uint64_t)((s * SB + q) * (TILE >> 4));
-#pragma unroll
-            for (int i = 0; i < NK; i++) { umma_bf16_ss_w(tm, ad + 2 * (i & 3), bd + 2 * (i & 3), idesc, acc); acc = 1; }
-          }
-          finish(s, s + 1 < NS ? s + 1 : 0, s + 1 < NS ? par : par ^ 1, NK * SB);
+          for (int i = 0; i < NK; i++) { umma_bf16_ss_w(tm, ad + 2 * (i & 3), bd + 2 * (i & 3), idesc, acc); acc = 1; }
+          finish(s, s + 1 < S ? s + 1 : 0, s + 1 < S ? par : par ^ 1, NK, r * S + s);
         }
         par ^= 1;
       }
@@ -214,75 +229,83 @@ __device__ __forceinline__ void mma_role(const Params& p, uint8_t* smem, uint32_
   }
 }
 
-template <int V, int NK = 0, int BX = 128, int MODE = 0>   // BX: TMA box rows; MODE 0 = load, 1 = L2 prefetch, 2 = multicast pair
+template <int V, int NK = 0, int PV = 0, int TS = 0>
 __global__ void __launch_bounds__(NT, 1) ridge_kernel(const __grid_constant__ Params p) {
-  constexpr int SB = BX == 256 ? 2 : 1;                            // 16 KB tiles per slot
-  constexpr int NS = S / SB;                                       // slots in the ring
-  constexpr int NB = 128 * SB / BX;                                // boxes per slot
   extern __shared__ uint8_t smem_raw[];
   uint8_t* smem = (uint8_t*)(((uintptr_t)smem_raw + 1023) & ~(uintptr_t)1023);
-  uint8_t* As = smem + BBYTES;                                     // slot s at As + s * TILE * SB (1024-B aligned)
+  uint8_t* As = smem + BBYTES;                                     // slot s at As + s * TILE (1024-B aligned)
   __shared__ uint64_t full[S], empty[S], fin;
-  __shared__ uint32_t s_tmem; __shared__ volatile int s_stop, s_nissued;
+  __shared__ uint32_t s_tmem; __shared__ volatile int s_stop, s_nissued, s_ts0;
   const int b = blockIdx.x, tid = threadIdx.x;
   if (b >= p.n_active + p.n_heat) return;
   const bool heat = b >= p.n_active;
   const int dat = heat ? p.hdata : p.data;
-  const uint32_t rank = MODE == 2 ? cta_rank() : 0;
   for (int i = tid; i < (BBYTES + S * TILE) / 4; i += NT)          // B and all A slots (A slot 0 is the operand for I = inf)
     ((unsigned*)smem)[i] = dat ? rand_word(hash32(b * 1000003u + i * 7u + 12345u)) : 0u;
   fence_proxy_async_smem();
   if (tid == 0) {
-    for (int s = 0; s < S; s++) { mbar_init(&full[s], 1); mbar_init(&empty[s], MODE == 2 ? 2 : 1); }
-    mbar_init(&fin, 1); fence_mbar_init(); s_stop = 0; s_nissued = 0;
+    for (int s = 0; s < S; s++) { mbar_init(&full[s], 1); mbar_init(&empty[s], 1); }
+    mbar_init(&fin, 1); fence_mbar_init(); s_stop = 0; s_nissued = 0; s_ts0 = -1;
     u64 old = atomicCAS(p.t0, 0ull, gt() + 300000ull);              // common start time, 300 us ahead
     if (old == 0ull) { *p.h_flag = 1; __threadfence_system(); }
   }
   if (tid >= 32) { tmem_alloc(&s_tmem, 256); tmem_relinquish(); }
   tc_fence_before(); __syncthreads(); tc_fence_after();
-  if constexpr (MODE == 2) cluster_sync();                         // the peer's barriers are initialized
   const u64 t0 = *(volatile u64*)p.t0, tend = t0 + p.dur_ns, w0 = t0 + p.win_a_ns, w1 = t0 + p.win_b_ns;
   while (gt() < t0) {}
 
   if (tid == 0 && p.I >= 0 && !heat) {
-    // ---------------- producer: TMA ring (MODE 0), L2 prefetch (MODE 1), multicast half-tiles (MODE 2)
-    const int npart = MODE == 2 ? p.n_active / 2 : p.n_active;    // regions walked: one per CTA (per pair for mc)
-    const int gb = MODE == 2 ? b >> 1 : b;
-    const int r0 = (int)((long long)gb * ROWS / npart);
-    int nrb = ROWS / npart / (128 * SB); if (nrb < 1) nrb = 1;
-    const CUtensorMap* tmb = BX == 128 ? &p.tm : BX == 64 ? &p.tm2 : BX == 32 ? &p.tm3 : &p.tm4;
-    if constexpr (MODE == 1) {
-      u64 cB = 0, c0 = 0, g0 = 0, c1 = 0, g1 = 0; bool in = false;
-      for (int t = 0;; t++) {
-        if ((t & 15) == 0) {                                       // stop test and window counter once per 16 slots
-          const u64 now = gt(); if (now >= tend) break;
-          if (now >= w0 && now < w1) { cB += (u64)16 * TILE * SB; if (!in) { in = true; c0 = clock64(); g0 = now; } c1 = clock64(); g1 = now; }
-        }
-        const int col = (t & 127) * 64;
-        int row = r0 + ((t >> 7) % nrb) * (128 * SB); if (row > ROWS - 128 * SB) row = ROWS - 128 * SB;
-#pragma unroll
-        for (int j = 0; j < NB; j++) tma_prefetch_l2_2d(tmb, col, row + j * BX);
-      }
-      p.blk[b * 16 + 1] = cB; p.blk[b * 16 + 2] = c1 - c0; p.blk[b * 16 + 3] = in ? g1 - g0 : 0;
-      unsigned sm; asm volatile("mov.u32 %0, %%smid;" : "=r"(sm)); p.blk[b * 16 + 4] = sm;
-    } else
+    // ---------------- producer: TMA ring
+    const int r0 = (int)((long long)b * ROWS / p.n_active);
+    int nrb = ROWS / p.n_active / 128; if (nrb < 1) nrb = 1;
+    int nsamp = 0;
     for (int t = 0;; t++) {
-      const int s = t % NS;
-      if constexpr (MODE == 2) {                                   // wait for both CTAs to release the slot; time out at the stop time
-        const uint32_t ea = smem_u32(&empty[(V & XC2) ? (s | 1) : s]), pe = ((t / NS) & 1) ^ 1; bool to = false;
-        while (!mbar_try_wait(ea, pe)) if (gt() >= tend) { to = true; break; }
-        if (to) { s_nissued = t; __threadfence_block(); s_stop = 1; break; }
-      } else mbar_wait(&empty[(V & XC2) ? (s | 1) : s], ((t / NS) & 1) ^ 1);   // C2: slot pairs share empty[s | 1]
-      if (gt() >= tend) { s_nissued = t; __threadfence_block(); s_stop = 1; break; }
-      const int col = (t & 127) * 64;                 // 128 boxes of 64 bf16 per 16 KB row, then the next block of rows
-      int row = r0 + ((t >> 7) % nrb) * (128 * SB); if (row > ROWS - 128 * SB) row = ROWS - 128 * SB;
+      const int s = t % S;
+      u64 c1 = 0, c2 = 0, c2b = 0, c2c = 0;
+      const bool cand = TS && ((t & ((1 << p.ts_shift) - 1)) == 0 && nsamp < CAP);   // candidate tile: the clocks are read only here
+      if constexpr (TS) { if (cand) c1 = clock64(); }
+      mbar_wait(&empty[(V & XC2) ? (s | 1) : s], ((t / S) & 1) ^ 1);   // C2: slot pairs share empty[s | 1]
+      if constexpr (TS) { if (cand) c2 = clock64(); }
+      bool samp = false;
+      if constexpr (TS) {                             // ts: the same stop test, the timer value also gates the sampling
+        const u64 nw = gt();
+        if (nw >= tend) { s_nissued = t; __threadfence_block(); s_stop = 1; break; }
+        if (cand) c2b = clock64();                    // after the stop-test timer read
+        if (cand && nw >= w0 && nw < w1) { samp = true; if (nsamp == 0) { s_ts0 = t; __threadfence_block(); } }
+      } else
+      if ((PV != 1 || (t & 15) == 0) && gt() >= tend) { s_nissued = t; __threadfence_block(); s_stop = 1; break; }
+      const int col = (t & 127) * 64;                 // 128 boxes of 64 bf16 per 16 KB row, then the next 128-row block
+      int row = r0 + ((t >> 7) % nrb) * 128; if (row > ROWS - 128) row = ROWS - 128;
       if (p.noload) { mbar_arrive(&full[s]); continue; }   // noload: slot handed over at once, no HBM traffic
-      mbar_arrive_expect_tx(&full[s], TILE * SB);
-      if constexpr (MODE == 2) {
-        tma_load_2d_mc(As + s * TILE + rank * 8192, &p.tm2, &full[s], col, row + rank * 64, (uint16_t)3);
-      } else {
+      if constexpr (PV >= 4) {                        // D6 / D3 / D1: wait until tile t - D has arrived
+        constexpr int D = PV == 4 ? 6 : PV == 5 ? 3 : 1;
+        if (t >= D) { const int u = t - D; mbar_wait(&full[u % S], (u / S) & 1); }
+      }
+      mbar_arrive_expect_tx(&full[s], TILE);
+      if constexpr (TS) { if (cand) c2c = clock64(); }                 // after expect_tx
+      if constexpr (TS) {
+        // ts: the issue is the plain P0 TMA load; c3 and inf are stored right after it
+        tma_load_2d(As + s * TILE, &p.tm, &full[s], col, row);
+        if (samp) {
+          const u64 c3 = clock64();
+          uint32_t m = 0;
 #pragma unroll
-        for (int j = 0; j < NB; j++) tma_load_2d(As + s * (TILE * SB) + j * (BX * 128), tmb, &full[s], col, row + j * BX);
+          for (int d = 1; d < S; d++) {
+            const int u = t - d;
+            if (u >= 0 && !mbar_test_wait(smem_u32(&full[u % S]), (u / S) & 1)) m |= 1u << (d - 1);
+          }
+          u64* r = p.ts + ((size_t)b * CAP + nsamp) * 8; nsamp++;
+          r[0] = (u64)t + 1; r[1] = c1; r[2] = c2; r[3] = c3; r[6] = m;
+          r[7] = (c2b - c2) | ((c2c - c2b) << 24) | ((c3 - c2c) << 44);   // timer read | expect_tx | TMA issue (+ the c3 read)
+        }
+      } else
+      if constexpr (PV == 2) {
+        tma_load_2d(As + s * TILE, &p.tm2, &full[s], col, row);
+        tma_load_2d(As + s * TILE + TILE / 2, &p.tm2, &full[s], col, row + 64);
+      } else if constexpr (PV == 3) {
+        bulk_load_1d(As + s * TILE, p.buf + (size_t)(row + (t & 127)) * TILE, TILE, &full[s]);
+      } else {
+        tma_load_2d(As + s * TILE, &p.tm, &full[s], col, row);
       }
     }
   } else if (tid == 1) {
@@ -292,10 +315,9 @@ __global__ void __launch_bounds__(NT, 1) ridge_kernel(const __grid_constant__ Pa
     for (;;) { __nanosleep(1000); const u64 gg = gt(); if (gg >= w1) { c1 = clock64(); g1 = gt(); break; } }
     p.blk[b * 16 + 5] = c1 - c0; p.blk[b * 16 + 6] = g1 - g0;
   } else if (tid >= 32) {
-    if constexpr (MODE != 1) mma_role<V, NK, SB, MODE>(p, smem, s_tmem, full, empty, &fin, &s_stop, &s_nissued, tend, w0, w1, heat, rank ^ 1);
+    mma_role<V, NK, TS>(p, smem, s_tmem, full, empty, &fin, &s_stop, &s_nissued, &s_ts0, tend, w0, w1, heat);
   }
   __syncwarp();
-  if constexpr (MODE == 2) { while (gt() < tend + 3000000ull) __nanosleep(1000); cluster_sync(); }   // drain the peer's multicasts
   tc_fence_before(); __syncthreads(); tc_fence_after();
   if (tid >= 32) tmem_dealloc(s_tmem, 256);
 }
@@ -309,18 +331,19 @@ static void sleep_until_s(double t) { double d = t - cap::Nvml::now(); if (d > 0
 static double median(std::vector<double> v) { if (v.empty()) return 0; std::sort(v.begin(), v.end()); return v[v.size() / 2]; }
 
 typedef void (*KF)(const Params);
-template <int V, int BX, int MODE> static KF kern(int n) {   // naive: one kernel for all n; opt: one kernel per n (I = 128-256)
-  if constexpr ((V & XK) == 0) return ridge_kernel<V, 0, BX, MODE>;
+template <int V, int PV, int TS> static KF kern(int n) {   // naive: one kernel for all n; opt: one kernel per n (I = 128-512)
+  if constexpr ((V & XK) == 0) return ridge_kernel<V, 0, PV, TS>;
   else switch (n) {
-    case 2: return ridge_kernel<V, 2, BX, MODE>; case 3: return ridge_kernel<V, 3, BX, MODE>; case 4: return ridge_kernel<V, 4, BX, MODE>;
+    case 2: return ridge_kernel<V, 2, PV, TS>; case 3: return ridge_kernel<V, 3, PV, TS>;
+    case 4: if constexpr (TS == 0) return ridge_kernel<V, 4, PV, TS>; else return nullptr;
+    case 8: if constexpr (TS == 0) return ridge_kernel<V, 8, PV, TS>; else return nullptr;
     default: return nullptr;
   }
 }
-template <int V> static KF kernb(int n, int box, int mode) {
-  if (mode == 0) switch (box) { case 128: return kern<V, 128, 0>(n); case 64: return kern<V, 64, 0>(n); case 32: return kern<V, 32, 0>(n); case 256: return kern<V, 256, 0>(n); }
-  if constexpr (V == 0) if (mode == 1) switch (box) { case 128: return kern<V, 128, 1>(n); case 64: return kern<V, 64, 1>(n); case 32: return kern<V, 32, 1>(n); case 256: return kern<V, 256, 1>(n); }
-  if (mode == 2 && box == 64) return kern<V, 64, 2>(n);
-  return nullptr;
+template <int V> static KF kernp(int n, int pv, int ts) {
+  if (ts) return pv == 0 ? kern<V, 0, 1>(n) : nullptr;   // ts=1: only the P0 producer
+  switch (pv) { case 0: return kern<V, 0, 0>(n); case 1: return kern<V, 1, 0>(n); case 2: return kern<V, 2, 0>(n); case 3: return kern<V, 3, 0>(n);
+    case 4: return kern<V, 4, 0>(n); case 5: return kern<V, 5, 0>(n); case 6: return kern<V, 6, 0>(n); default: return nullptr; }
 }
 
 int main() {
@@ -328,23 +351,23 @@ int main() {
   static Params p; memset(&p, 0, sizeof p);
   void* buf; const size_t nbytes = (size_t)ROWS * COLS * 2; CK(cudaMalloc(&buf, nbytes));
   CK(cudaMalloc(&p.t0, 8)); CK(cudaMalloc(&p.blk, nsm * 16 * 8));
+  const size_t tsn = (size_t)nsm * CAP * 8; CK(cudaMalloc(&p.ts, tsn * 8));
   int* h_flag; CK(cudaHostAlloc(&h_flag, 64, cudaHostAllocMapped)); int* dh; CK(cudaHostGetDevicePointer(&dh, h_flag, 0)); p.h_flag = dh;
   { cuuint32_t box[2] = {64, 128}, es[2] = {1, 1}; cuuint64_t dim[2] = {COLS, ROWS}, st[1] = {COLS * 2};
     CUresult r = cuTensorMapEncodeTiled(&p.tm, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, 2, buf, dim, st, box, es, CU_TENSOR_MAP_INTERLEAVE_NONE,
         CU_TENSOR_MAP_SWIZZLE_128B, CU_TENSOR_MAP_L2_PROMOTION_L2_256B, CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
     if (r) { fprintf(stderr, "cuTensorMapEncodeTiled %d\n", (int)r); return 1; }
-    auto enc = [&](CUtensorMap* m, int rows) {
-      cuuint32_t bx[2] = {64, (cuuint32_t)rows};
-      CUresult q = cuTensorMapEncodeTiled(m, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, 2, buf, dim, st, bx, es, CU_TENSOR_MAP_INTERLEAVE_NONE,
-          CU_TENSOR_MAP_SWIZZLE_128B, CU_TENSOR_MAP_L2_PROMOTION_L2_256B, CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
-      if (q) { fprintf(stderr, "cuTensorMapEncodeTiled rows %d: %d\n", rows, (int)q); exit(1); } };
-    enc(&p.tm2, 64); enc(&p.tm3, 32); enc(&p.tm4, 256); }
+    cuuint32_t box2[2] = {64, 64};
+    r = cuTensorMapEncodeTiled(&p.tm2, CU_TENSOR_MAP_DATA_TYPE_BFLOAT16, 2, buf, dim, st, box2, es, CU_TENSOR_MAP_INTERLEAVE_NONE,
+        CU_TENSOR_MAP_SWIZZLE_128B, CU_TENSOR_MAP_L2_PROMOTION_L2_256B, CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
+    if (r) { fprintf(stderr, "cuTensorMapEncodeTiled tm2 %d\n", (int)r); return 1; }
+    p.buf = (const uint8_t*)buf; }
   const std::map<std::string, int> armv = {{"naive", 0}, {"K", XK}, {"L", XL}, {"C2", XC2},
                                            {"KL", XK | XL}, {"KC2", XK | XC2}, {"LC2", XL | XC2}, {"opt", XK | XL | XC2}};
-  auto pick = [&](int v, int n, int box, int mode) -> KF {
-    switch (v) { case 0: return kernb<0>(n, box, mode); case XK | XL | XC2: return kernb<XK | XL | XC2>(n, box, mode); default: return nullptr; }
+  auto pick = [&](int v, int n, int pv, int ts) -> KF {
+    switch (v) { case 0: return kernp<0>(n, pv, ts); case XK | XL | XC2: return kernp<XK | XL | XC2>(n, pv, ts); default: return nullptr; }
   };
-  { int occ = 0; KF k0 = ridge_kernel<0, 0, 128, 0>; CK(cudaFuncSetAttribute(k0, cudaFuncAttributeMaxDynamicSharedMemorySize, SMEM_BYTES));
+  { int occ = 0; KF k0 = ridge_kernel<0>; CK(cudaFuncSetAttribute(k0, cudaFuncAttributeMaxDynamicSharedMemorySize, SMEM_BYTES));
     CK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&occ, k0, NT, SMEM_BYTES)); if (occ != 1) { fprintf(stderr, "occupancy %d\n", occ); return 1; } }
   cap::Nvml nv; nv.start(D.nd, 1000);
   int filled = -1;
@@ -358,36 +381,24 @@ int main() {
     const int v = armv.at(arm);
     if (v && (p.I <= 0 || ((v & XK) && p.I % 64))) { fprintf(stderr, "arm %s: needs I > 0%s\n", arm.c_str(), (v & XK) ? ", I % 64 = 0" : ""); return 1; }
     if (p.noload && p.I <= 0) { fprintf(stderr, "noload needs I > 0\n"); return 1; }
-    const int box = (int)c.d("box", 128), pf = (int)c.d("pf", 0), mc = (int)c.d("mc", 0);
-    if (box != 32 && box != 64 && box != 128 && box != 256) { fprintf(stderr, "box must be 32, 64, 128 or 256\n"); return 1; }
-    if (pf && mc) { fprintf(stderr, "pf and mc are exclusive\n"); return 1; }
-    if (pf && p.I != 0) { fprintf(stderr, "pf needs I = 0\n"); return 1; }
-    if (mc && box != 64) { fprintf(stderr, "mc needs box=64\n"); return 1; }
-    if (box == 256 && v == 0 && p.I > 0) { fprintf(stderr, "box=256 naive needs I = 0\n"); return 1; }
-    if (p.noload && (pf || mc)) { fprintf(stderr, "noload excludes pf / mc\n"); return 1; }
-    const int mode = pf ? 1 : mc ? 2 : 0, nbox = 128 * (box == 256 ? 2 : 1) / box;
+    const int pv = (int)c.d("pv", 0);
     p.n_heat = (int)c.d("h", 0); p.hdata = c.s("hdata", "zero") == "urand";
-    KF kf = pick(v, p.I / 64, box, mode);
-    if (!kf) { fprintf(stderr, "arm %s box %d mode %d: no kernel for n = %d\n", arm.c_str(), box, mode, p.I / 64); return 1; }
+    const int ts = (int)c.d("ts", 0); const int ts_shift = (int)c.d("tss", 6); p.ts_shift = ts_shift;
+    if (ts_shift < 0 || ts_shift > 10) { fprintf(stderr, "tss 0..10\n"); return 1; }
+    if (ts && (p.noload || p.I < 0)) { fprintf(stderr, "ts=1: needs I >= 0 and noload=0\n"); return 1; }
+    KF kf = pick(v, p.I / 64, pv, ts);
+    if (!kf) { fprintf(stderr, "arm %s pv %d: no kernel for n = %d\n", arm.c_str(), pv, p.I / 64); return 1; }
     static std::map<KF, bool> attr; if (!attr[kf]) { CK(cudaFuncSetAttribute(kf, cudaFuncAttributeMaxDynamicSharedMemorySize, SMEM_BYTES)); attr[kf] = true; }
     p.data = ds == "zero" ? 0 : 1;
     if (ds != "zero" && ds != "urand") { fprintf(stderr, "data must be zero or urand\n"); return 1; }
     p.n_active = (int)c.d("n", nsm);
-    if (mc && (p.n_active & 1 || p.n_heat)) { fprintf(stderr, "mc needs even n and h = 0\n"); return 1; }
     if (p.n_active + p.n_heat > nsm) { fprintf(stderr, "n + h > %d\n", nsm); return 1; }
     const double dur = c.d("dur_s", 3.5), wa = c.d("win_a", 0.4), wb = c.d("win_b", 0.95), win = (wb - wa) * dur;
     p.dur_ns = (long long)(dur * 1e9); p.win_a_ns = (long long)(wa * dur * 1e9); p.win_b_ns = (long long)(wb * dur * 1e9);
     if (filled != p.data) { fill_kernel<<<4096, 256>>>((unsigned*)buf, nbytes / 4, p.data); CK(cudaGetLastError()); CK(cudaDeviceSynchronize()); filled = p.data; }
     std::this_thread::sleep_for(std::chrono::milliseconds((int)c.d("pre_idle_ms", 300)));
-    CK(cudaMemset(p.t0, 0, 8)); CK(cudaMemset(p.blk, 0, nsm * 128)); CK(cudaDeviceSynchronize()); *(volatile int*)h_flag = 0;
-    if (mc) {
-      cudaLaunchConfig_t lc = {}; lc.gridDim = dim3(nsm); lc.blockDim = dim3(NT); lc.dynamicSmemBytes = SMEM_BYTES;
-      cudaLaunchAttribute at[1]; at[0].id = cudaLaunchAttributeClusterDimension; at[0].val.clusterDim.x = 2; at[0].val.clusterDim.y = 1; at[0].val.clusterDim.z = 1;
-      lc.attrs = at; lc.numAttrs = 1;
-      int ncl = 0; CK(cudaOccupancyMaxActiveClusters(&ncl, (void*)kf, &lc));
-      if (2 * ncl < p.n_active) { fprintf(stderr, "mc: %d clusters fit, n = %d\n", ncl, p.n_active); printf("{\"name\":\"%s\",\"skip\":\"clusters %d\"}\n", c.s("name", "").c_str(), ncl); fflush(stdout); continue; }
-      CK(cudaLaunchKernelEx(&lc, kf, p)); CK(cudaGetLastError());
-    } else { kf<<<nsm, NT, SMEM_BYTES>>>(p); CK(cudaGetLastError()); }
+    CK(cudaMemset(p.t0, 0, 8)); CK(cudaMemset(p.blk, 0, nsm * 128)); if (ts) CK(cudaMemset(p.ts, 0, tsn * 8)); CK(cudaDeviceSynchronize()); *(volatile int*)h_flag = 0;
+    kf<<<nsm, NT, SMEM_BYTES>>>(p); CK(cudaGetLastError());
     { double tw = cap::Nvml::now(); while (*(volatile int*)h_flag == 0) if (cap::Nvml::now() - tw > 10) { fprintf(stderr, "kernel did not start\n"); return 1; } }
     const double h0 = cap::Nvml::now() + 0.0003;
     double hA = h0 + wa * dur, hB = h0 + wb * dur;
@@ -404,14 +415,54 @@ int main() {
     for (int i = 0; i < p.n_active; i++) { const u64* h = &hb[i * 16]; F += h[0]; B += h[1];
       if (h[3]) m2.push_back((double)h[2] / h[3] * 1e3);
       if (h[6]) m1.push_back((double)h[5] / h[6] * 1e3); }
+    std::string tsj;
+    if (ts) {
+      std::vector<u64> rec(tsn); CK(cudaMemcpy(rec.data(), p.ts, tsn * 8, cudaMemcpyDeviceToHost));
+      std::vector<double> ld, ldi, wt, is, inf, tmr, exq, tma; std::vector<double> dtb; long long neg = 0, bad = 0; double infh[S + 1] = {0};
+      for (int bl = 0; bl < p.n_active; bl++) {
+        const u64* R = &rec[(size_t)bl * CAP * 8]; int last = -1;
+        for (int k = 0; k < CAP; k++) {
+          const u64* r = R + k * 8;
+          if (!r[0]) break;
+          last = k;
+          if (r[5] != r[0] || !r[4]) { bad++; continue; }           // no consumer stamp for this tile
+          if (r[4] < r[3]) neg++;
+          ld.push_back((double)(long long)(r[4] - r[2])); ldi.push_back((double)(long long)(r[4] - r[3]));
+          wt.push_back((double)(r[2] - r[1])); is.push_back((double)(r[3] - r[2]));
+          tmr.push_back((double)(r[7] & 0xffffff)); exq.push_back((double)((r[7] >> 24) & 0xfffff)); tma.push_back((double)(r[7] >> 44));
+          const int c = __builtin_popcount((unsigned)r[6]) + 1; inf.push_back(c); infh[c]++;
+        }
+        if (last >= 1) dtb.push_back((double)(rec[(size_t)bl * CAP * 8 + last * 8 + 1] - R[1]) / ((double)(1 << ts_shift) * last));
+      }
+      auto mean = [](const std::vector<double>& v) { double a = 0; for (double x : v) a += x; return v.empty() ? 0 : a / v.size(); };
+      auto q = [](std::vector<double> v, double f) { if (v.empty()) return 0.0; std::sort(v.begin(), v.end()); return v[(size_t)(f * (v.size() - 1))]; };
+      const double dt = mean(dtb);
+      char b[2048];
+      snprintf(b, sizeof b, ",\"ts\":1,\"tss\":%d,\"ts_n\":%zu,\"ts_bad\":%lld,\"ts_neg\":%lld,\"ts_dt\":%.1f,"
+        "\"ts_ld\":[%.0f,%.0f,%.0f,%.0f],\"ts_ldi\":[%.0f,%.0f,%.0f,%.0f],\"ts_wt\":[%.0f,%.0f,%.0f,%.0f],\"ts_is\":[%.0f,%.0f,%.0f,%.0f],"
+        "\"ts_inf\":[%.3f,%.0f],\"ts_tm\":[%.0f,%.1f],\"ts_ex\":[%.0f,%.1f],\"ts_tma\":[%.0f,%.1f],\"ts_lit\":%.3f,\"ts_liti\":%.3f,\"ts_wfrac\":%.3f,\"ts_ifrac\":%.3f,\"ts_infh\":[",
+        ts_shift, ld.size(), bad, neg, dt, q(ld, .1), q(ld, .5), q(ld, .9), mean(ld), q(ldi, .1), q(ldi, .5), q(ldi, .9), mean(ldi),
+        q(wt, .1), q(wt, .5), q(wt, .9), mean(wt), q(is, .1), q(is, .5), q(is, .9), mean(is), mean(inf), q(inf, .5), q(tmr, .5), mean(tmr), q(exq, .5), mean(exq), q(tma, .5), mean(tma),
+        dt > 0 ? mean(ld) / dt : 0, dt > 0 ? mean(ldi) / dt : 0, dt > 0 ? mean(wt) / dt : 0, dt > 0 ? mean(is) / dt : 0);
+      tsj = b;
+      for (int i = 0; i <= S; i++) { snprintf(b, sizeof b, "%s%.0f", i ? "," : "", infh[i]); tsj += b; }
+      tsj += "]";
+      static int rowno = 0; rowno++;
+      if (const char* od = getenv("LM_OUT")) {                          // raw records of blocks 0 and n/2
+        const char* tg = getenv("LM_TAG"); char fn[512];
+        snprintf(fn, sizeof fn, "%s/ts_%s_row%03d.bin", od, tg ? tg : "x", rowno);
+        if (FILE* f = fopen(fn, "wb")) { int bs[2] = {0, p.n_active / 2};
+          for (int i = 0; i < 2; i++) fwrite(&rec[(size_t)bs[i] * CAP * 8], 8, CAP * 8, f); fclose(f); }
+      }
+    }
     const double A_F = F / win / 1e12, A_B = B / win / 1e12;
     const cap::Nvml::Sum sm = nv.summary(hA, hB); const double P = (eB - eA) / 1000.0 / (hB - hA);
     const bool vz = ds == "zero" && cap::valid_zero(sm) && P < 950.0;
     printf("{\"name\":\"%s\",\"round\":%d,\"I\":\"%s\",\"prec\":\"bf16\",\"data\":\"%s\",\"mode\":\"cont\",\"n\":%d,\"A_main\":%.4f,"
            "\"TFLOPS\":%.2f,\"TBs\":%.4f,\"P_W\":%.2f,\"w_max_nvml\":%.1f,\"mhz_true\":%.1f,\"mhz_true_mmawarp\":%.1f,\"mhz_nvml\":%.0f,"
-           "\"temp\":%.1f,\"share4\":%.3f,\"reasons\":\"0x%llx\",\"nsamp\":%d,\"valid_zero\":%d,\"stages\":%d,\"noload\":%d,\"xarm\":\"%s\",\"bus\":\"%s\",\"pv\":0,\"box\":%d,\"pf\":%d,\"mc\":%d,\"nbox\":%d,\"h\":%d,\"hdata\":\"%s\"}\n",
+           "\"temp\":%.1f,\"share4\":%.3f,\"reasons\":\"0x%llx\",\"nsamp\":%d,\"valid_zero\":%d,\"stages\":%d,\"noload\":%d,\"xarm\":\"%s\",\"bus\":\"%s\",\"pv\":%d,\"h\":%d,\"hdata\":\"%s\"%s}\n",
            c.s("name", "").c_str(), (int)c.d("round", 0), Is.c_str(), ds.c_str(), p.n_active, p.I == 0 ? A_B : A_F, A_F, A_B, P, sm.w_max,
-           median(m1), median(m2), sm.mhz_avg, sm.temp, sm.share4, sm.rsn_or, sm.n, (int)vz, S, p.noload, arm.c_str(), D.bus, box, pf, mc, nbox, p.n_heat, p.hdata ? "urand" : "zero");
+           median(m1), median(m2), sm.mhz_avg, sm.temp, sm.share4, sm.rsn_or, sm.n, (int)vz, S, p.noload, arm.c_str(), D.bus, pv, p.n_heat, p.hdata ? "urand" : "zero", tsj.empty() ? ",\"ts\":0" : tsj.c_str());
     fflush(stdout);
   }
   nv.stop();

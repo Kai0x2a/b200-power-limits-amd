@@ -1,6 +1,6 @@
 """Smoke checks for the ablations branch (job id as argument). Prints PASS/FAIL per check.
-lm (set sm): rested ceilings of the light kinds, zero data uncapped, phase edges < 5 us, hr=none vs all.
-lq (set qs): equal work per SM in quota phases, A vs B totals."""
+burst kernel (set sm): rested ceilings of the light kinds, zero data uncapped, phase edges < 5 us, hr=none vs all.
+schedule kernel (set qs): equal work per SM in quota phases, A vs B totals."""
 import glob, json, os, sys
 import numpy as np
 
@@ -8,7 +8,7 @@ J = sys.argv[1]; DD = os.environ.get('LM_DATA', '/scratch/garv901/b200pl/data').
 rd = lambda s: [json.loads(l) for f in sorted(glob.glob(f'{DD}/{s}_{J}_r*.jsonl')) for l in open(f) if l.startswith('{')]
 ok = lambda c: 'PASS' if c else 'FAIL'
 
-print('## lm (sm)')
+print('## burst kernel (sm)')
 UNIT = {'F': ('FFMA/ns', 1e-9), 'S': ('B/clk/SM', None), 'T': ('TB/s', 1e-12), 'L': ('TB/s', 1e-12), 'P': ('ns/hop', None), 'C': ('TB/s r+w', 1e-12)}
 for r in rd('sm'):
     pat, light = r['pat'], r['ph_light']
@@ -24,7 +24,7 @@ for r in rd('sm'):
         print(f'{r["bus"][-7:]} {r["hr"]:6s} n={r["nA"]} {r["data"]:5s} batches={r["ph_batches"]} share4={r["share4"]:.3f} '
               f'P={r["P_W_counter"]:.0f} W  max edge {e:.1f} us {ok(e < 5)}' + (f'  zero uncapped {ok(r["share4"] == 0)}' if r['data'] == 'zero' else ''))
 
-print('\n## lq (qs)')
+print('\n## schedule kernel (qs)')
 for r in rd('qs'):
     print(f'{r["bus"][-7:]} {r["pat"][:28]:28s} {r["data"]:5s} hr={r["hr"]} total {r["total_ms"]:.1f} ms  E {r["energy_J"]:.0f} J  share4 {r["share4"]:.3f} '
           f'reset_ok {r["reset_ok"]}  clk {r["ph_clk_med"][:3]}  end med/max {r["ph_end_med_ms"][-1]:.1f}/{r["ph_end_max_ms"][-1]:.1f}')

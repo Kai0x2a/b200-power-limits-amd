@@ -1,79 +1,95 @@
 # B200 power limits
 
-This repository holds the microbenchmark, the test harness, and the analysis for a study of the B200 power limit (1000 W, 148 SMs).
+This repository holds the microbenchmarks, the test harness, and the analysis for a study of the B200 power limit (1000 W, 148 SMs).
 The study finds when the GPU decreases its SM clock during heavy work.
-It also measures the decrease in speed for each limit.
-It also measures how long the decrease stays after the heavy work stops.
-All work is synthetic. One persistent kernel does a schedule of phases and records the SM clock at 0.1 ms intervals.
+It also measures the decrease in speed for each limit, and how long the decrease stays after the heavy work stops.
+All work is synthetic. The kernels record the SM clock inside the kernel at 0.1 ms intervals.
+
+Each number in the blog comes from a script in `analysis/` and a result file in `results/` with the same name.
 
 ## Layout
 
 | Path | Contents |
 |---|---|
-| `kernel/README.md` | How the experiments make a burst, where the clock probe is, and how we get the numbers. |
-| `kernel/lm.cu` | The pattern player. Warp 0 issues MMA, warp 1 records the clock, warps 2-7 do light work. |
-| `kernel/smclock.cu` | The clock-domain test. It runs MMA on one SM and records the clock of each SM. |
-| `kernel/ridge/` | The ridge-point kernel (`ridge.cu`). It streams tiles from HBM to the tensor cores at a set arithmetic intensity. |
+| `kernel/README.md` | How each kernel makes its load, where the clock probe is, and how we get the numbers. |
+| `kernel/burst.cu` | The burst kernel. It plays a schedule of timed phases. Warp 0 issues MMA, warp 1 records the clock, warps 2-7 do light work. |
+| `kernel/schedule.cu` | The schedule kernel. A phase ends when the SM completes a fixed quantity of work, so two schedules of the same work can be compared. |
+| `kernel/clock_domains.cu` | The clock-domain test. It runs MMA on one SM and records the clock of each SM. |
+| `kernel/common.cuh` | Host code for the three kernels above: NVML sampler, device setup, clock-domain map, config parser. |
+| `kernel/ridge/` | The ridge-point kernel (`ridge.cu`) and its study copies for the work below the ridge. |
 | `harness/configs.py` | The config sets. The seeds give the same configs as the jobs in `results/`. |
-| `harness/job.sh`, `harness/run.sh` | The Slurm entry and the per-GPU runner. |
+| `harness/job.sh`, `harness/run.sh` | The Slurm entry and the per-GPU runner. `run.sh` selects the binary from the set name. |
 | `harness/nvml.py` | An NVML dump and an instant-power sampler. |
-| `analysis/` | One script for each experiment group. `lmdata.py` holds the loader. |
-| `results/` | The output of each script on the study data. |
+| `analysis/` | One script for each experiment. `lmdata.py` holds the data loader and the job number of each set. |
+| `results/` | The output of each script on the study data, with the question, the control and the result. |
+| `plans/` | The plan of the cross-domain test, written before the run. |
 
 ## Build and run
 
-1. Build the kernel and write the configs:
+1. Install the Python packages for the analysis (`requirements.txt`).
+2. Build the kernels and write the configs:
 
    ```
    make && make cfg
    ```
 
-2. Submit one or more config sets from the top directory of the repository:
+3. Submit one or more config sets from the top directory of the repository:
 
    ```
-   LM_DATA=/scratch/$USER/b200pl PY=<python with pynvml> \
-     sbatch -p priority --time=30:00 --gres=gpu:3 -o logs/%j.out harness/job.sh l1 wa
+   LM_DATA=/scratch/$USER/b200pl/data PY=<python with pynvml> \
+     sbatch -p priority --time=30:00 --gres=gpu:4 -o logs/%j.out harness/job.sh l1 wa
    ```
 
-3. If a GPU in the node is defective, set `SKIP_BUS=<pci bus id>`.
-4. Do the analysis:
+4. If a GPU in the node is defective, set `SKIP_BUS=<pci bus id>`.
+5. Do the analysis. Each script reads the job number of its set from `lmdata.py`. To use your own job, set `JOB_<SET>`:
 
    ```
-   cd analysis && LM_DATA=/scratch/$USER/b200pl JOB_L1=<job id> python limits_single_burst.py
+   cd analysis && LM_DATA=/scratch/$USER/b200pl/data JOB_L1=<job id> python limits_single_burst.py
    ```
 
-The trace data (2.1 GB) is not in this repository.
-Before each launch, the GPU is idle for 2 s. If 0x4 is set before the launch starts, the analysis does not use that launch.
+The data (about 4 GB with the clock traces) is not in this repository.
+Before each launch of the burst kernel, the GPU is idle for 2 s. If 0x4 is set before the launch starts, the analysis does not use that launch.
 
-## What does this benchmark answer
+## Questions
 
 1. Which limits decrease the SM clock during a burst of heavy work?
 2. How much slower is heavy work and light work that starts after a burst?
 3. At which power and SM count does each limit start?
 4. Is the speed at the ridge point farther below its theoretical maximum than the speed at other arithmetic intensities?
 5. Do all SMs share one clock? If not, which groups of SMs share a clock, and does the power cap act on each group or on the full chip?
+6. Can a different schedule of the same work run faster under the cap?
 
 ## Experiments
 
-| Script | Experiment |
-|---|---|
-| `limits_single_burst.py` | The three limits on one burst (start dip, fast plateau, sustained steps), and a check for a fourth limit up to 2.5 s. |
-| `heavy_after_burst.py` | The speed of heavy work after a burst, as a function of the gap and the work in the gap. |
-| `light_after_burst.py` | The speed of light work (FFMA, DRAM-bound copy) after a burst. |
-| `thresholds_by_sm_count.py` | The burst power for each SM count, and the limits that act at each SM count. |
-| `duty_cycle.py` ★ | The cost of the same 10 % duty cycle at four burst lengths. |
-| `probe_overhead.py` ★ | The effect of the clock-probe warp on the results. |
-| `ridge.py` | The speed, SM clock and power against the arithmetic intensity, at and near the ridge point (`results/ridge.md`). |
-| `clock_domains.py` | The 8 groups of SMs that share one clock (the clock domains), measured with MMA on one SM at a time (`kernel/smclock.cu`). Two map variants, found on the 7 working boards of the node (the GPU on PCI bus 43 is broken). |
-| `cross_domain_throttle.py` | MMA on whole domains (`kernel/lm.cu`, key `mdom`): the domain map with a second kernel, and whether the power cap also slows the domains without MMA. |
-| `cross_domain_checks.py` | Checks for the run above: the map variant of each board, no MMA on the light SMs, the MMA SM counts. |
-
-★ These experiments are not in the questions above. The medium-MMA background table in `heavy_after_burst.py` and the 0x4 columns of `limits_single_burst.py` and `thresholds_by_sm_count.py` also give results outside the four questions.
+| Script | Question | Experiment |
+|---|---|---|
+| `limits_single_burst.py` | 1 | The three limits on one burst (start dip, fast plateau, sustained steps), and a check for a fourth limit up to 2.5 s. |
+| `thresholds_by_sm_count.py` | 1, 3 | The burst power for each SM count, and the limits that act at each SM count. |
+| `heavy_after_burst.py` | 2 | The speed of heavy work after a burst, as a function of the gap and the work in the gap. |
+| `light_after_burst.py` | 2 | The speed of light work (FFMA, DRAM-bound copy) after a burst. |
+| `short_bursts.py` | 1, 2 | The clock after bursts of 20-100 ms, FFMA after a burst, and ten 30 ms bursts with idle gaps. |
+| `light_work_vs_clock.py` | 2 | Six kinds of light work after a burst, against the clock ratio. |
+| `mma_per_cycle_by_sm_count.py` | 1 | MMA work per SM per clock cycle in each window, for each SM count. |
+| `mma_per_cycle_check.py` | 1 | A check that MMA work per SM per cycle is constant, so MMA speed follows the clock. |
+| `domain_clock_spread.py` | 5 | The clock spread over the 8 domains during a burst. |
+| `ridge.py`, `ridge_figs.py` | 4 | Speed, SM clock and power against the arithmetic intensity, and the loop arms of the ridge kernel (`results/ridge.md`). |
+| `ridge_one.py` | 4 | All ridge values of the blog from one job (`results/ridge_one.md`). |
+| `ridge_below*.py` | 4 | Why the ridge kernel is slower than the roofline below the ridge: the single producer thread (`results/ridge_below.md`). |
+| `clock_domains.py` | 5 | The 8 clock domains, measured with MMA on one SM at a time (`kernel/clock_domains.cu`). |
+| `cross_domain_throttle.py`, `cross_domain_checks.py` | 5 | MMA on whole domains: the map with a second kernel, and whether the cap also slows the domains without MMA. |
+| `schedule_fixed_quota.py` | 6 | Schedules with fixed work per SM: idle gaps and copy between MMA chunks. |
+| `schedule_shared_pools.py` | 6 | Schedules with shared work pools and SM splits, with copy as the light work. |
+| `schedule_light_corunner.py` | 6 | The order of light work after a burst, and SM splits with an FFMA or pointer-chase co-runner. |
+| `probe_overhead.py`, `probe_modes.py` | - | The effect of the clock-probe warp on the results. |
+| `replication_*.md` (results only) | 1, 2 | Reruns of the SM-count and after-burst sets on more boards. |
+| `duty_cycle.py` | - | The cost of the same 10 % duty cycle at four burst lengths. |
+| `hbm_clock.py` | - | The HBM clock under the cap. It does not change. |
+| `smoke_check.py`, `qz_check.py` | - | Smoke checks of new kernel features before a full job. |
 
 ## Clock domains (question 5)
 
 - The 148 SMs are in 8 clock domains of 12 to 20 SMs. MMA on one SM decreases the clock of every SM in its domain (to about 1845 MHz) and of no other SM (about 1965 MHz).
-- The map has two variants: boards `9D`, `C3` (A) and `1B`, `52`, `61`, `D1`, `DF` (B). They differ only in SMs 144-147. `kernel/cap.cuh` selects the map from the PCI bus.
-- The node has 8 B200s. The GPU on PCI bus 43 (`00000000:43:00.0`) is broken (all jobs set `SKIP_BUS=00000000:43`), so it has no map. Other boards can have another map; `cap.cuh` stops on an unknown bus.
+- The map has two variants: boards `9D`, `C3` (A) and `1B`, `52`, `61`, `D1`, `DF` (B). They are different only in SMs 144-147. `kernel/common.cuh` selects the map from the PCI bus.
+- The node has 8 B200s. The GPU on PCI bus 43 (`00000000:43:00.0`) is broken (all jobs set `SKIP_BUS=00000000:43`), so it has no map. Other boards can have a different map. `common.cuh` stops on an unknown bus.
 - Results: `results/clock_domains.md` (one SM at a time, job 24646, all 7 boards) and `results/cross_domain_throttle.md` (whole domains, job 24792). Plan: `plans/cross_domain_throttle.md`.
-- The data is not in git. `data/clock_domains/README.md` tells how to make it with the harness (sets `dom`, `domx`, `cdx`) and how to run the three scripts.
+- `data/clock_domains/README.md` tells how to make the data with the harness (sets `dom2`, `domx`, `cdx`) and how to run the three scripts.

@@ -11,9 +11,9 @@ different times, so one key had two values (for example I = 192 random data: 101
 | Job | 25160, partition priority, 3 boards (1B, 52, 61; bus 43 left out), 2026-11-23 15:03-15:09, no hangs |
 | Sets (harness/configs.py) | ridge_one_a, bxmp_one_a, bxmp_one_b, ridge_one_b in this order (ABBA). One round per set: 2 rounds per key |
 | One producer | build/ridge/ridge (kernel/ridge/ridge.cu), arm opt, I = 128-2048; naive I = 0 and I = inf (pure MMA) anchors |
-| Two producers | build/ridge_bx/mp (kernel/ridge/bx_mp.cu), arm opt, np = 2, I = 128-512 |
+| Two producers | build/ridge/producer_threads (kernel/ridge/producer_threads.cu), arm opt, np = 2, I = 128-512 |
 | Run | mode=cont dur_s=3.5 win_a=0.4 win_b=0.95 pre_idle_ms=300; random (urand) and zero data; n = 148, plus n = 96 zero |
-| Kernel change | none (the A/B gates of jobs 25154 and 25155 passed: bx_mp np = 1 = ridge.cu within 1 %) |
+| Kernel change | none (the A/B gates of jobs 25154 and 25155 passed: producer_threads np = 1 = ridge.cu within 1 %) |
 | Statistics | per key: median over the 2 rounds of a board; tables: median [min, max] over the 3 boards |
 
 ## Ridge curve, n = 148 (`RIDGE_SET=one python ridge.py curve`)

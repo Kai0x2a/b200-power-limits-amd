@@ -3,8 +3,8 @@
 Question: is "the HBM is in a separate clock domain" correct? Better form: does HBM bandwidth follow the SM clock?
 Clock locking is not permitted for users (job 24856: SetGpuLockedClocks, SetMemoryLockedClocks and SetApplicationsClocks all return Insufficient Permissions).
 Thus, the cap is the lever. NVML lists two HBM clocks on these boards: 3996 and 3402 MHz.
-Kernel: build/lm (the 1 ms NVML sampler also reads NVML_CLOCK_MEM, field nv_memmhz). 5 rounds, urand/zero pairs. Boards 1B and C3 (bus 43 skipped).
-Script: `python analysis/hm_hbm.py` (`LM_DATA=/scratch/$USER/b200pl/data`).
+Kernel: build/burst (the 1 ms NVML sampler also reads NVML_CLOCK_MEM, field nv_memmhz). 5 rounds, urand/zero pairs. Boards 1B and C3 (bus 43 skipped).
+Script: `python analysis/hbm_clock.py` (`LM_DATA=/scratch/$USER/b200pl/data`).
 
 ## Findings
 
@@ -64,7 +64,7 @@ rows: 110 (reset_ok), boards: 1B, C3
 | HBM copy | 14.3 [13.8, 14.8] | 3.0 [2.9, 3.1] | 0.21 [0.21, 0.21] | 0.18 [0.18, 0.18] | 1.000 [1.000, 1.000] | 5.70 [5.69, 5.70] | 5.87 [5.87, 5.87] | 3996 [3996, 3996] | 2 |
 
 zero / rest speed: the same slices with zero-data bursts against no bursts at all (1.000 = the zero burst itself does not slow X).
-BW = (bytes read + written) / slice time, the lm copy counter (= DRAM bytes by ncu for the first 50 ms of copy).
+BW = (bytes read + written) / slice time, the copy counter of the burst kernel (= DRAM bytes by ncu for the first 50 ms of copy).
 
 ## Copy (40 ms) right after a 1500 ms burst, urand against zero
 
