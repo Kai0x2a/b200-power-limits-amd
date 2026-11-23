@@ -17,6 +17,7 @@ This file tells how `lm.cu` makes a burst of heavy work, where the clock probe i
 - The loop uses the same tiles again and again. Thus a burst has no global memory traffic, and the tensor cores supply almost all of the load.
 - Each CTA counts its batches in each phase, and in the first 2 ms of each phase. Batches per ms give the MMA speed.
 - Medium MMA (`M` phases) is the same loop on `mk` SMs only. The host puts these SMs in all 8 clock domains.
+  With `mdom=<d>.<d>...` (set `cdx`), the MMA SMs are all the SMs of the listed clock domains. `mdom` needs `n=148` and cannot be used with `mk`.
 
 ## Light work
 
@@ -59,3 +60,13 @@ The record times are different on each SM, thus the host puts each interval in a
 - The host writes one JSON row for each launch: the config, the phase times, the batch and work counts, the energy-counter power, and the NVML samples.
 - The analysis uses windows in ms after a phase starts. For each GPU, it calculates the median over all launches of one config. Each table cell shows the median over GPUs, with [min, max].
 - Each `urand` launch has a `zero` launch as its control. The analysis divides each speed after a burst by the speed of the same work after 2 s of idle on the same GPU.
+
+## Clock-domain map for each board
+
+- The boards do not all have the same map (job 24646, `results/clock_domains.md`). `cap.cuh` has two tables:
+  - `DOMS_A`: boards `9D`, `C3`. D0 has SMs 142-147.
+  - `DOMS_B`: boards `1B`, `52`, `61`, `D1`, `DF`. SMs 144 and 145 are in D3, and SMs 146 and 147 are in D4.
+- `init_dev()` selects the table from the PCI bus. If the bus is not in the list, the program stops with an error.
+- The list has 7 of the 8 GPUs of the node. The GPU on PCI bus 43 is broken and has no map.
+- The JSON row records `dom_variant` and the full map (`doms`).
+- Jobs before set `cdx` used `DOMS_A` on all boards. On variant B boards, do not compare the domain series of new jobs with old jobs.

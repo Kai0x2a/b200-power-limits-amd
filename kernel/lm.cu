@@ -27,13 +27,15 @@ using namespace cap;
 constexpr int NT = 256, BBYTES = 32768, ABYTES = 16384, SMEM_BYTES = 200 * 1024;
 constexpr int MAXPH = 4096, PHS = 5;          // per (SM, phase): batches, batches in first 2 ms, first batch gt, last batch gt, light work units
 constexpr int REC = 3;                        // ring record: gt, clock64, fma count
-enum { K_GAP = 0, K_HEAVY = 1, K_COPY = 2, K_FFMA = 3, K_MED = 4 };
+enum { K_GAP = 0, K_HEAVY = 1, K_COPY = 2, K_FFMA = 3, K_MED = 4, K_SMEM = 5, K_TMEM = 6, K_L2 = 7, K_CHASE = 8 };
+constexpr size_t L2BYTES = 32ull << 20;   // L2-hit read set (first 32 MB of the copy source)
+constexpr u64 CH_LINES = 1ull << 24;       // pointer chase: 2^24 lines of 128 B = 2 GB, full-period LCG chain
 constexpr size_t CBYTES = 8ull << 30;   // copy buffer bytes (each of src, dst); 8 GB so the copy is DRAM-bound (with 512 MB buffers ncu showed part of the traffic served from L2)
 enum { G_DENSE = 0, G_SPARSE = 1, G_QUIET = 2 };
 
 struct Params {
-  int data, n, nph, gapmode, hruler; float sd; long long total_ns, ring_ns; unsigned rcap;
-  const long long* ph_end; const int* ph_kind; const unsigned char* tracer; const unsigned char* med; const uint4* csrc; uint4* cdst;   // ph_end: end of phase i relative to t0 (ns)
+  int data, n, nph, gapmode, hruler, noprobe, tcols; float sd; long long total_ns, ring_ns; unsigned rcap;
+  const long long* ph_end; const int* ph_kind; const unsigned char* tracer; const unsigned char* med; const uint4* csrc; uint4* cdst; const uint32_t* chase;   // ph_end: end of phase i relative to t0 (ns)
   u64* t0; volatile u64* h_t0; volatile int* h_flag;
   u64* phs; u64* ring; unsigned* rcount; int* smout; float* sink;
 };
@@ -55,7 +57,7 @@ __global__ void __launch_bounds__(NT, 1) lmk(const __grid_constant__ Params p) {
     u64 tv = gt() + 400000ull; u64 old = atomicCAS(p.t0, 0ull, tv);
     if (old == 0ull) { *p.h_t0 = tv; __threadfence_system(); *p.h_flag = 1; __threadfence_system(); }
   }
-  if (w == 0) { tmem_alloc(&s_tmem, 256); tmem_relinquish(); }
+  if (w == 0) { tmem_alloc(&s_tmem, p.tcols); tmem_relinquish(); }
   tc_fence_before(); __syncthreads(); tc_fence_after();
   const u64 t0 = *(volatile u64*)p.t0, tend = t0 + (u64)p.total_ns;
   while (gt() < t0) {}
@@ -94,7 +96,7 @@ __global__ void __launch_bounds__(NT, 1) lmk(const __grid_constant__ Params p) {
     umma_commit_w(&fin); mbar_wait(&fin, 0);
   } else if (w == 1) {   // ruler
     float x = 1.0f + lane * 1e-3f; const float a = 0.999999f, bb = 1e-6f;
-    const bool tr = p.tracer[s_sm] != 0;
+    const bool tr = p.tracer[s_sm] != 0 && !p.noprobe;   // noprobe: no FFMA anywhere (clock still read from clock64 in the ring)
     u64* ring = p.ring + (u64)b * p.rcap * REC; unsigned nr = 0;
     u64 n = 0, nextw = t0; int ph = 0; u64 edge = t0 + (u64)p.ph_end[0]; int kind = p.ph_kind[0];
     for (;;) {
@@ -122,7 +124,7 @@ __global__ void __launch_bounds__(NT, 1) lmk(const __grid_constant__ Params p) {
   else {   // workers (warps 2-7): light work in C and F phases, sleep otherwise
     const int wt = tid - 64, nw = NT - 64; const size_t gid = (size_t)b * nw + wt, gstride = (size_t)p.n * nw, nv = CBYTES / 16;
     const int gw = b * (nw / 32) + (w - 2), gnw = p.n * (nw / 32); u64 it = 0; (void)gid; (void)gstride; (void)nv; float f0 = 1.f + tid * 1e-3f, f1 = f0 + .1f, f2 = f0 + .2f, f3 = f0 + .3f; const float a = 0.999999f, bb = 1e-6f;
-    int ph = 0; u64 edge = t0 + (u64)p.ph_end[0]; int kind = p.ph_kind[0]; u64 cnt = 0;
+    int ph = 0; u64 edge = t0 + (u64)p.ph_end[0]; int kind = p.ph_kind[0]; u64 cnt = 0; uint32_t chi = 0;
     for (;;) {
       const u64 now = gt();
       if (now >= tend) break;
@@ -141,6 +143,42 @@ __global__ void __launch_bounds__(NT, 1) lmk(const __grid_constant__ Params p) {
         for (int j = 0; j < 16; j++) { const u64 off = (((blk + j) * 512) & (CBYTES - 1)) + lane * 16;
           asm volatile("st.global.cs.v4.u32 [%0], {%1,%2,%3,%4};" :: "l"(dst + off), "r"(v[j].x), "r"(v[j].y), "r"(v[j].z), "r"(v[j].w) : "memory"); }
         it++; cnt += 16ull * 512 * 2;
+      } else if (kind == K_SMEM) {   // ld.shared.v4, 8 in flight per lane over 64 KB above the MMA tiles; cnt = bytes read
+        const uint32_t base = smem_u32(smem) + 65536u; uint32_t acc = 0;   // 8 rounds x 8 loads per step: amortizes the per-step timer read
+#pragma unroll 1
+        for (int r = 0; r < 8; r++) {
+#pragma unroll
+          for (int j = 0; j < 8; j++) { const uint32_t off = (uint32_t)(((it * 64 + r * 8 + j) * (u64)(nw * 16) + (u64)wt * 16) & 65535u); uint32_t x0, x1, x2, x3;
+            asm volatile("ld.shared.v4.u32 {%0,%1,%2,%3}, [%4];" : "=r"(x0), "=r"(x1), "=r"(x2), "=r"(x3) : "r"(base + off)); acc ^= x0 ^ x1 ^ x2 ^ x3; }
+        }
+        if (acc == 0x9e3779b9u) p.sink[b] = (float)acc;
+        it++; cnt += 64ull * 16 * 32;
+      } else if (kind == K_TMEM) {   // tcgen05.ld 32x32b.x32 x2 from columns 256..511 of this warp's lane quadrant; cnt = bytes
+        const uint32_t ta = s_tmem + ((uint32_t)((w & 3) * 32) << 16) + 256u; uint32_t acc = 0;   // 4 rounds x 2 loads per step
+#pragma unroll 1
+        for (int r = 0; r < 4; r++) {
+          uint32_t r0[32], r1[32]; const uint32_t c0 = (uint32_t)(r * 2) * 32;
+          tmem_ld32(ta + c0, r0); tmem_ld32(ta + c0 + 32, r1); tmem_ld_wait();
+#pragma unroll
+          for (int j = 0; j < 32; j++) acc ^= r0[j] ^ r1[j];
+        }
+        if (acc == 0x9e3779b9u) p.sink[b] = (float)acc;
+        it++; cnt += 8ull * 4096;
+      } else if (kind == K_L2) {   // ld.global.cg over a 32 MB set (L2 hits), 16 x 512 B per warp step; cnt = bytes read
+        const u64 blk = ((u64)gw + it * (u64)gnw) * 16; const uint8_t* src = (const uint8_t*)p.csrc; uint32_t acc = 0;
+#pragma unroll
+        for (int j = 0; j < 16; j++) { const u64 off = (((blk + j) * 512) & (L2BYTES - 1)) + lane * 16; uint32_t x0, x1, x2, x3;
+          asm volatile("ld.global.cg.v4.u32 {%0,%1,%2,%3}, [%4];" : "=r"(x0), "=r"(x1), "=r"(x2), "=r"(x3) : "l"(src + off)); acc ^= x0 ^ x1 ^ x2 ^ x3; }
+        if (acc == 0x9e3779b9u) p.sink[b] = (float)acc;
+        it++; cnt += 16ull * 512;
+      } else if (kind == K_CHASE) {   // one dependent HBM chain per warp (lane 0), 8 hops per step over 2 GB; cnt = hops
+        if (it == 0) chi = (uint32_t)(hash32((unsigned)gw * 2654435761u + 99u) & (CH_LINES - 1));
+        if (lane == 0) {
+#pragma unroll
+          for (int j = 0; j < 8; j++) asm volatile("ld.global.cg.u32 %0, [%1];" : "=r"(chi) : "l"(p.chase + (u64)chi * 32));
+        }
+        chi = __shfl_sync(0xffffffffu, chi, 0);   // keeps the warp converged on lane 0 (without it the step count ran ~28x ahead of the chain)
+        it++; cnt += 8;
       } else if (kind == K_FFMA) {   // 4 chains x 256 FFMA per lane; cnt = FLOP of this warp
 #pragma unroll 1
         for (int s = 0; s < 4; s++) {
@@ -156,7 +194,13 @@ __global__ void __launch_bounds__(NT, 1) lmk(const __grid_constant__ Params p) {
   }
   __syncwarp();
   tc_fence_before(); __syncthreads(); tc_fence_after();
-  if (w == 0) tmem_dealloc(s_tmem, 256);
+  if (w == 0) tmem_dealloc(s_tmem, p.tcols);
+}
+
+// pointer-chase chain: line i (128 B) holds the next line index of a full-period LCG mod 2^24 (one cycle over all lines)
+__global__ void fill_chase(uint32_t* c) {
+  for (u64 i = (u64)blockIdx.x * blockDim.x + threadIdx.x; i < CH_LINES; i += (u64)gridDim.x * blockDim.x)
+    c[i * 32] = (uint32_t)((1664525ull * i + 1013904223ull) & (CH_LINES - 1));
 }
 
 // ---------------- host
@@ -165,9 +209,9 @@ static double med(std::vector<double> v) { if (v.empty()) return -1; std::sort(v
 template <class T> static std::string jarr(const std::vector<T>& v, const char* f) { std::string s = "["; char b[64]; for (size_t i = 0; i < v.size(); i++) { snprintf(b, sizeof b, f, v[i]); s += (i ? "," : ""); s += b; } return s + "]"; }
 
 // pattern: "G50,H100,G1000" or "G50,500xH1:G9,G100"; ms values may be fractional
-static bool parse_pat(const std::string& s, std::vector<long long>& ends, std::vector<int>& kinds) {
+static bool parse_pat(const std::string& s, std::vector<long long>& ends, std::vector<int>& kinds, bool merge = true) {
   ends.clear(); kinds.clear(); long long t = 0;
-  auto add = [&](char k, double ms) { if (ms <= 0) return; t += (long long)(ms * 1e6 + 0.5); ends.push_back(t); kinds.push_back(k == 'H' ? K_HEAVY : k == 'C' ? K_COPY : k == 'F' ? K_FFMA : k == 'M' ? K_MED : K_GAP); };
+  auto add = [&](char k, double ms) { if (ms <= 0) return; t += (long long)(ms * 1e6 + 0.5); ends.push_back(t); kinds.push_back(k == 'H' ? K_HEAVY : k == 'C' ? K_COPY : k == 'F' ? K_FFMA : k == 'M' ? K_MED : k == 'S' ? K_SMEM : k == 'T' ? K_TMEM : k == 'L' ? K_L2 : k == 'P' ? K_CHASE : K_GAP); };
   std::stringstream ss(s); std::string tok;
   while (std::getline(ss, tok, ',')) {
     auto x = tok.find('x');
@@ -176,10 +220,11 @@ static bool parse_pat(const std::string& s, std::vector<long long>& ends, std::v
       if (c == std::string::npos) return false;
       const std::string A = body.substr(0, c), B = body.substr(c + 1);
       for (int i = 0; i < k; i++) { add(A[0], atof(A.c_str() + 1)); add(B[0], atof(B.c_str() + 1)); }
-    } else if (!tok.empty() && strchr("HGCFM", tok[0])) add(tok[0], atof(tok.c_str() + 1));
+    } else if (!tok.empty() && strchr("HGCFMSTLP", tok[0])) add(tok[0], atof(tok.c_str() + 1));
     else return false;
   }
-  // merge adjacent phases of the same kind
+  if (!merge) return !ends.empty() && (int)ends.size() <= MAXPH;
+  // merge adjacent phases of the same kind (nomerge=1 keeps them, so MMA counts are recorded per window)
   std::vector<long long> e2; std::vector<int> k2;
   for (size_t i = 0; i < ends.size(); i++) { if (!k2.empty() && k2.back() == kinds[i]) e2.back() = ends[i]; else { e2.push_back(ends[i]); k2.push_back(kinds[i]); } }
   ends = e2; kinds = k2; return !ends.empty() && (int)ends.size() <= MAXPH;
@@ -201,7 +246,7 @@ int main() {
   u64* d_ring; CK(cudaMalloc(&d_ring, (size_t)nsm * RCAP_MAX * REC * 8));
   unsigned* d_rc; CK(cudaMalloc(&d_rc, nsm * 4)); int* d_sm; CK(cudaMalloc(&d_sm, nsm * 4));
   float* d_sink; CK(cudaMalloc(&d_sink, nsm * 4));
-  P0.ph_end = d_end; P0.ph_kind = d_kind; P0.tracer = d_tr; P0.med = d_med; P0.csrc = d_cs; P0.cdst = d_cd; P0.phs = d_phs; P0.ring = d_ring; P0.rcount = d_rc; P0.smout = d_sm; P0.sink = d_sink;
+  P0.ph_end = d_end; P0.ph_kind = d_kind; P0.tracer = d_tr; P0.med = d_med; P0.csrc = d_cs; P0.cdst = d_cd; { uint32_t* d_ch; CK(cudaMalloc(&d_ch, CH_LINES * 128)); fill_chase<<<1184, 256>>>(d_ch); CK(cudaDeviceSynchronize()); P0.chase = d_ch; } P0.phs = d_phs; P0.ring = d_ring; P0.rcount = d_rc; P0.smout = d_sm; P0.sink = d_sink;
   volatile u64* h; CK(cudaHostAlloc((void**)&h, 256, cudaHostAllocMapped));
   u64* hd; CK(cudaHostGetDevicePointer((void**)&hd, (void*)h, 0));
   P0.h_t0 = hd; P0.h_flag = (volatile int*)(hd + 1); volatile int* h_flag = (volatile int*)(h + 1);
@@ -219,7 +264,7 @@ int main() {
     const std::string name = c.s("name", ""), dstr = c.s("data", "urand"), gstr = c.s("gap", "sparse"), pat = c.s("pat", "G50,H100,G1000");
     const int nreq = (int)c.d("n", nsm);
     std::vector<long long> ends; std::vector<int> kinds;
-    if (!parse_pat(pat, ends, kinds)) { fprintf(stderr, "bad pat %s\n", pat.c_str()); return 1; }
+    if (!parse_pat(pat, ends, kinds, c.d("nomerge", 0) == 0)) { fprintf(stderr, "bad pat %s\n", pat.c_str()); return 1; }
     if (!parts.count(nreq)) parts[nreq] = make_part(D, nreq);
     Part& pp = parts[nreq]; const int nA = pp.nA;
     // tracers: the lowest SM id of partition A in each clock domain
@@ -227,15 +272,25 @@ int main() {
     for (int d = 0; d < 8; d++) for (int s : pp.smA) if (D.dom_of[s] == d) { tr[s] = 1; trsm.push_back(s); break; }
     Params p = P0; p.data = data_kind(dstr); p.sd = (float)c.d("sd", 0.02); p.n = nA; p.nph = (int)ends.size();
     p.gapmode = gstr == "dense" ? G_DENSE : gstr == "quiet" ? G_QUIET : G_SPARSE;
-    const std::string hrs = c.s("hr", "all"); p.hruler = hrs != "tracer";
+    const std::string hrs = c.s("hr", "all"); p.hruler = hrs == "all"; p.noprobe = hrs == "none";
+    p.tcols = std::count(kinds.begin(), kinds.end(), (int)K_TMEM) ? 512 : 256;   // TMEM readers need columns 256..511
     p.total_ns = ends.back(); p.ring_ns = (long long)(c.d("ring_us", 50) * 1e3);
     p.rcap = (unsigned)std::min<double>(RCAP_MAX, p.total_ns / (double)p.ring_ns * 1.2 + 1000);
     const double bin_us = c.d("bin_us", 100);
     CK(cudaMemcpy(d_end, ends.data(), ends.size() * 8, cudaMemcpyHostToDevice)); CK(cudaMemcpy(d_kind, kinds.data(), kinds.size() * 4, cudaMemcpyHostToDevice));
     CK(cudaMemcpy(d_tr, tr.data(), 256, cudaMemcpyHostToDevice));
-    // medium-MMA SMs: mk SMs of partition A, round-robin over the 8 clock domains
-    const int mk = (int)c.d("mk", 0); std::vector<unsigned char> mdm(256, 0); std::vector<int> mdsm;
-    { std::vector<std::vector<int>> bydom(8); for (int s : pp.smA) if (D.dom_of[s] >= 0) bydom[D.dom_of[s]].push_back(s);
+    // medium-MMA SMs: mk SMs of partition A, round-robin over the 8 clock domains;
+    // or mdom=<d>.<d>... (set cdx): every SM of the listed clock domains (needs the full grid, n = nsm; not with mk)
+    const int mk = (int)c.d("mk", 0); const std::string mdoms = c.s("mdom", ""); std::vector<unsigned char> mdm(256, 0); std::vector<int> mdsm, mdl;
+    if (!mdoms.empty()) {
+      if (mk) { fprintf(stderr, "mdom and mk together: %s\n", line.c_str()); return 1; }
+      if (nA != nsm) { fprintf(stderr, "mdom needs n=%d (full grid), got nA=%d: %s\n", nsm, nA, line.c_str()); return 1; }
+      std::stringstream ss(mdoms); std::string t;
+      while (std::getline(ss, t, '.')) { char* e; const long d = strtol(t.c_str(), &e, 10);
+        if (t.empty() || *e || d < 0 || d >= (long)D.doms.size() || std::count(mdl.begin(), mdl.end(), (int)d)) { fprintf(stderr, "bad mdom %s\n", mdoms.c_str()); return 1; }
+        mdl.push_back((int)d); }
+      for (int s : pp.smA) if (D.dom_of[s] >= 0 && std::count(mdl.begin(), mdl.end(), D.dom_of[s])) { mdm[s] = 1; mdsm.push_back(s); }
+    } else { std::vector<std::vector<int>> bydom(8); for (int s : pp.smA) if (D.dom_of[s] >= 0) bydom[D.dom_of[s]].push_back(s);
       for (size_t i = 0; (int)mdsm.size() < mk; i++) { bool any = false; for (int d = 0; d < 8 && (int)mdsm.size() < mk; d++) if (i < bydom[d].size()) { mdm[bydom[d][i]] = 1; mdsm.push_back(bydom[d][i]); any = true; } if (!any) break; } }
     CK(cudaMemcpy(d_med, mdm.data(), 256, cudaMemcpyHostToDevice));
     CK(cudaMemset(d_t0, 0, 8)); CK(cudaMemset(d_phs, 0, (size_t)nA * MAXPH * PHS * 8)); CK(cudaMemset(d_rc, 0, nsm * 4));
@@ -298,6 +353,11 @@ int main() {
         if (s[0]) { m0 = std::max(m0, ((double)(s[2] - t0g) - st) * 1e-3); m1 = std::max(m1, (en - (double)(s[3] - t0g)) * 1e-3); } }
       pb.push_back(s0); pb2.push_back(s2); pe0.push_back(m0); pe1.push_back(m1);
     }
+    // per-SM MMA batches summed over the M phases, as [sm, batches] sorted by SM id (cdx: light-domain SMs must be 0)
+    std::vector<std::pair<int, double>> smb;
+    if (std::count(kinds.begin(), kinds.end(), (int)K_MED))
+      for (int b = 0; b < nA; b++) { double x = 0; for (int i = 0; i < p.nph; i++) if (kinds[i] == K_MED) x += phs[((size_t)b * MAXPH + i) * PHS]; smb.push_back({smv[b], x}); }
+    std::sort(smb.begin(), smb.end());
     const double Pj = (e1 - e0) / 1000.0 / (he1 - he0);
     std::string out; char b[1024];
     snprintf(b, sizeof b, "{\"bus\":\"%s\",\"idx\":%d,\"name\":\"%s\",\"hr\":\"%s\",\"round\":%d,\"ev\":%d,\"data\":\"%s\",\"gap\":\"%s\",\"pat\":\"%s\",\"n_req\":%d,\"nA\":%d,"
@@ -313,8 +373,11 @@ int main() {
     out += b;
     std::vector<double> pst; for (int i = 0; i < p.nph; i++) pst.push_back((i ? ends[i - 1] : 0) * 1e-6);
     out += "\"ph_kind\":" + jarr(kinds, "%d") + ",\"ph_start_ms\":" + jarr(pst, "%.3f") + ",\"ph_batches\":" + jarr(pb, "%.0f") + ",\"ph_batches_2ms\":" + jarr(pb2, "%.0f") + ",\"ph_light\":" + jarr(plt, "%.0f") + ",\"mk\":" + std::to_string(mk) + ",\"med_sm\":" + jarr(mdsm, "%d");
+    out += ",\"mdom\":" + jarr(mdl, "%d") + ",\"n_mma_sm\":" + std::to_string(mdsm.size()) + ",\"dom_variant\":\"" + std::string(1, D.variant) + "\"";
+    { std::string ds = ",\"doms\":["; for (size_t d = 0; d < D.doms.size(); d++) ds += (d ? "," : "") + jarr(D.doms[d], "%d"); out += ds + "]"; }
+    { std::string ms = ",\"m_batches_sm\":["; for (size_t i = 0; i < smb.size(); i++) { char q[48]; snprintf(q, sizeof q, "%s[%d,%.0f]", i ? "," : "", smb[i].first, smb[i].second); ms += q; } out += ms + "]"; }
     out += ",\"ph_edge0_us\":" + jarr(pe0, "%.1f") + ",\"ph_edge1_us\":" + jarr(pe1, "%.1f");
-    out += ",\"tracer_sm\":" + jarr(trsm, "%d");
+    out += ",\"tracer_sm\":" + jarr(trsm, "%d") + ",\"sm_a\":" + jarr(pp.smA, "%d") + ",\"nomerge\":" + std::to_string((int)c.d("nomerge", 0)) + ",\"tcols\":" + std::to_string(p.tcols);
     out += ",\"nv_t_ms\":" + jarr(nt, "%.2f") + ",\"nv_mhz\":" + jarr(nmhz, "%u") + ",\"nv_w\":" + jarr(nmw, "%u") + ",\"nv_temp\":" + jarr(ntemp, "%u") + ",\"nv_rsn\":" + jarr(nrsn, "%u");
     out += "}";
     puts(out.c_str()); fflush(stdout); idx++;
