@@ -42,8 +42,7 @@ def main():
     g1, h1 = load(('ridge_one_a', 'ridge_one_b')); g2, h2 = load(('bxmp_one_a', 'bxmp_one_b'))
     bs = sorted({k[0] for k in g1} & {k[0] for k in g2})
     print(f'# ridge_one + bxmp_one (job {jobs("ridge_one_a")} / {jobs("bxmp_one_a")}): boards {", ".join(bs)}, hangs {h1 + h2}\n')
-    rows = collections.Counter(k for g in (g1, g2) for k, v in g.items() for _ in v)
-    print(f'Rows per key: {sorted(set(rows.values()))} (2 = one per round)\n')
+    print(f'Rows per key: {sorted({len(v) for g in (g1, g2) for v in g.values()})} (2 = one per round)\n')
     bw = {b: med(g1, b, 'naive', '0', 'zero', 148, TBS) for b in bs}
     print(f'BW n = 148 (naive I = 0 zero, ridge_one), TB/s: {agg(list(bw.values()), 2)}; '
           f'bxmp_one I = 0: {agg([med(g2, b, "naive", "0", "zero", 148, TBS) for b in bs], 2)}\n')
