@@ -418,6 +418,35 @@ def _rrz(nm, extra): return rounds([f'name={nm} arm=opt I={I} {extra}{RIDGE_BASE
 def bxmp_rrza(seed): return [l for l in _rrz('bxmp_rrz', 'np=1 ')]
 def below_rrza(seed): return [l for l in _rrz('below_rrz', '')]
 def bxmp_rrzb(seed): return [l for l in _rrz('bxmp_rrz', 'np=1 ')][::-1]
+
+
+# --- one job for all the ridge numbers (blog section 7 and appendix A4). Before this, section 7 used ridge_arms (job 25045,
+# I <= 512) and ridge_high (job 25049, I >= 640, inf), and A4 used bxmp_ridge (job 25154): the same key gave two values
+# (I = 192 urand: 1016 and 1029 MHz). Here all keys run in one job on the same boards. No kernel change.
+# ridge_one_a / ridge_one_b: build/ridge/ridge (run.sh maps ridge_* to it), name=ridge_one. opt at I = 128-2048, naive
+#   I = 0 / inf anchors, urand / zero pairs, n = 148; plus the n = 96 zero rows (no cap): opt I = 128-384, naive I = 0 / inf.
+# bxmp_one_a / bxmp_one_b: build/ridge_bx/mp, name=bxmp_one: opt np = 2 at I = 128-512 (urand / zero), naive I = 0 / inf zero.
+#   np = 1 is the ridge_one rows (the A/B gates of jobs 25154 / 25155 passed: mp np = 1 = ridge.cu within 1 %).
+# Order in the job: ridge_one_a, bxmp_one_a, bxmp_one_b, ridge_one_b (ABBA, one round per set, so 2 rounds per key).
+# Predictions (reference only; they must not steer the analysis):
+#   P1 ridge_one urand: rate within 2 % and clock within 25 MHz of jobs 25045 / 25049 at each I.
+#   P2 ridge_one zero, n = 148: >= 99 % of min(I BW, P) at I = 256-384; 92-96 % at I = 128-192.
+#   P3 n = 96 zero: within 1 % of the ridge_loop n = 96 rows: 100 % of the roofline at I = 256-384, about 94 % at 128-192.
+#   P4 np = 2 against np = 1 (urand): rate +5-8 % at I = 128, +1-3 % at I = 192, within 1 % at I >= 256; clock lower at 128-192.
+RO_I = (128, 192, 256, 320, 384, 512, 640, 768, 1024, 1536, 2048)
+def _ro():
+    it = [PAIR(f'name=ridge_one arm=opt I={I} {RIDGE_BASE}') for I in RO_I]
+    it += [PAIR(f'name=ridge_one arm=naive I={I} {RIDGE_BASE}') for I in (0, 'inf')]
+    n96 = RIDGE_BASE.replace('n=148', 'n=96')
+    it += [f'name=ridge_one arm=opt I={I} {n96} data=zero' for I in (128, 192, 256, 320, 384)]
+    return it + [f'name=ridge_one arm=naive I={I} {n96} data=zero' for I in (0, 'inf')]
+def _bo():
+    it = [PAIR(f'name=bxmp_one arm=opt I={I} np=2 {RIDGE_BASE}') for I in RR_I]
+    return it + [f'name=bxmp_one arm=naive I={I} {RIDGE_BASE} data=zero' for I in (0, 'inf')]
+def ridge_one_a(seed): return rounds(_ro(), 1, seed)
+def ridge_one_b(seed): return rounds(_ro(), 1, seed + 1000)
+def bxmp_one_a(seed): return rounds(_bo(), 1, seed)
+def bxmp_one_b(seed): return rounds(_bo(), 1, seed + 1000)
 def below_rrzb(seed): return [l for l in _rrz('below_rrz', '')][::-1]
 
 
@@ -432,7 +461,8 @@ SETS = {'p1': (p1, 10), 'p2': (p2, 20), 'p3': (p3, 30), 'l1': (l1, 40), 'l3': (l
         'bxbox_smoke': (bxbox_smoke, 700), 'bxbox': (bxbox, 710), 'bxbox_pf': (bxbox_pf, 720), 'bxbox_mc': (bxbox_mc, 730), 'bxbox_ref': (bxbox_ref, 740),
         'bxmp_smoke': (bxmp_smoke, 750), 'bxmp': (bxmp, 760), 'bxmp_ref': (bxmp_ref, 770),
         'bxmp_ridge_smoke': (bxmp_ridge_smoke, 775), 'bxmp_ridge': (bxmp_ridge, 780), 'below_ridgeref': (below_ridgeref, 790),
-        'bxmp_rrza': (bxmp_rrza, 800), 'below_rrza': (below_rrza, 800), 'bxmp_rrzb': (bxmp_rrzb, 800), 'below_rrzb': (below_rrzb, 800)}
+        'bxmp_rrza': (bxmp_rrza, 800), 'below_rrza': (below_rrza, 800), 'bxmp_rrzb': (bxmp_rrzb, 800), 'below_rrzb': (below_rrzb, 800),
+        'ridge_one_a': (ridge_one_a, 810), 'ridge_one_b': (ridge_one_b, 810), 'bxmp_one_a': (bxmp_one_a, 820), 'bxmp_one_b': (bxmp_one_b, 820)}
 
 if __name__ == '__main__':
     os.makedirs(D, exist_ok=True)
