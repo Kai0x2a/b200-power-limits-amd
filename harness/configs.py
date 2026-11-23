@@ -1,6 +1,8 @@
-"""Config sets for build/lm: python3 harness/configs.py -> cfg/<set>_r<rank>.txt (rank 0..3, one file per GPU).
+"""Config sets for build/lm (and build/ridge/ridge for the ridge_* sets): python3 harness/configs.py -> cfg/<set>_r<rank>.txt (rank 0..3, one file per GPU).
 
 Each line is one lm launch (key=val). lm idles reset_s = 2 s before each launch and drops the row if NVML 0x4 is set.
+The ridge_* sets are different: build/ridge/ridge idles pre_idle_ms = 300 ms before each launch and keeps all rows
+(also the rows with 0x4; the row has share4).
 Pairs (data=urand, data=zero) stay adjacent. Rounds alternate order (ABAB): odd rounds reverse the item order and the order
 inside each pair. A seed per (set, rank) also shuffles the items inside each round. The seeds reproduce the runs in results/."""
 import os, random
@@ -145,13 +147,44 @@ def cdx(seed):
 def cds(seed):   # smoke: 1 round, urand only, short M phase
     return rounds([f'name=cds arm={a} {CDX_ARMS[a]} pat=G50,M200,G300 {CDX_BASE} data=urand' for a in ('L0', 'L2a', 'S112')], 1, seed)
 
+
+# Ridge point: the power cap at the ridge point (results/ridge.md). The ridge_* sets run build/ridge/ridge
+# (kernel/ridge/ridge.cu). Arms: naive (a simple MMA issue loop) and opt (the fast loop; the main arm). The other
+# arms are the single parts of opt: K, L, C2 and their pairs. dur_s = run length, win_a..win_b = the measured part.
+RIDGE_BASE = 'mode=cont dur_s=3.5 win_a=0.4 win_b=0.95 pre_idle_ms=300 n=148'
+RIDGE_ARMS = ('naive', 'K', 'L', 'C2', 'KL', 'KC2', 'LC2', 'opt')
+def ridge_smoke(seed):   # smoke: naive / opt; I = 768 accounting (must give P); anchors; noload
+    it = [PAIR(f'name=ridge_smoke arm={a} I={I} {RIDGE_BASE}') for a in ('naive', 'opt') for I in (128, 256, 320, 512)]
+    it += [f'name=ridge_smoke arm={a} I=768 {RIDGE_BASE} data=zero' for a in ('naive', 'opt')]
+    it += [f'name=ridge_smoke arm=naive I={I} {RIDGE_BASE} data=zero' for I in (0, 'inf')]
+    it += [f'name=ridge_smoke arm={a} I=256 noload=1 {RIDGE_BASE} data=zero' for a in ('naive', 'opt')]
+    return rounds(it, 2, seed)
+def ridge_arms(seed):   # main: all 8 arms, urand/zero pairs at I = 128-512, n = 148; anchors
+    it = [PAIR(f'name=ridge_arms arm={a} I={I} {RIDGE_BASE}') for a in RIDGE_ARMS for I in (128, 192, 256, 320, 384, 512)]
+    it += [PAIR(f'name=ridge_arms arm=naive I={I} {RIDGE_BASE}') for I in (0, 'inf')]
+    return rounds(it, 2, seed)
+def ridge_loop(seed):   # loop alone (noload, k = 1-8 MMAs per tile) for all arms; n = 96 SMs (no power cap) naive / opt
+    nb = RIDGE_BASE.replace('dur_s=3.5', 'dur_s=2')
+    it = [f'name=ridge_loop arm={a} I={64 * k} noload=1 {nb} data=zero' for a in RIDGE_ARMS for k in (1, 2, 3, 4, 5, 6, 8)]
+    n96 = RIDGE_BASE.replace('n=148', 'n=96')
+    it += [PAIR(f'name=ridge_loop arm={a} I={I} {n96}') for a in ('naive', 'opt') for I in (128, 192, 256, 320, 384)]
+    it += [f'name=ridge_loop arm=naive I={I} {n96} data=zero' for I in (0, 'inf')]
+    return rounds(it, 2, seed)
+def ridge_high(seed):   # above the ridge: opt at I = 512-2048 and inf (urand/zero pairs), anchors I = 0, n = 148
+    it = [PAIR(f'name=ridge_high arm=opt I={I} {RIDGE_BASE}') for I in (512, 640, 768, 1024, 1536, 2048)]
+    it += [PAIR(f'name=ridge_high arm=naive I={I} {RIDGE_BASE}') for I in (0, 'inf')]
+    return rounds(it, 2, seed)
+
+
 SETS = {'p1': (p1, 10), 'p2': (p2, 20), 'p3': (p3, 30), 'l1': (l1, 40), 'l3': (l3, 50),
         'rul': (rul, 70), 'wa': (wa, 80), 'wb': (wb, 90), 'e1s': (e1s, 100), 'dom': (dom, 0), 'dom2': (dom2, 0),
-        'domx': (domx, 0), 'cdx': (cdx, 260), 'cds': (cds, 270)}
+        'domx': (domx, 0), 'cdx': (cdx, 260), 'cds': (cds, 270),
+        'ridge_smoke': (ridge_smoke, 450), 'ridge_arms': (ridge_arms, 470), 'ridge_loop': (ridge_loop, 480),
+        'ridge_high': (ridge_high, 490)}
 
 if __name__ == '__main__':
     os.makedirs(D, exist_ok=True)
     for name, (fn, s0) in SETS.items():
         for r in range(8 if name.startswith(('dom', 'cd')) else 4):
             open(f'{D}/{name}_r{r}.txt', 'w').write('\n'.join(fn(s0 + r)) + '\n')
-        print(f'{name:4s} {sum(1 for _ in open(f"{D}/{name}_r0.txt")):4d} launches per GPU')
+        print(f'{name:11s} {sum(1 for _ in open(f"{D}/{name}_r0.txt")):4d} launches per GPU')

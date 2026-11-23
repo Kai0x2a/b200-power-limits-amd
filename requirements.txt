@@ -1,0 +1,8 @@
+# Python packages. Install: python3 -m pip install -r requirements.txt
+#
+# Analysis (analysis/*.py). Tested with Python 3.12.3 and these versions.
+numpy==2.5.5
+matplotlib==3.11.2
+#
+# Harness only (harness/nvml.py, run on the GPU node; set PY=<this python> for harness/job.sh). Version not pinned.
+nvidia-ml-py

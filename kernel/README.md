@@ -70,3 +70,26 @@ The record times are different on each SM, thus the host puts each interval in a
 - The list has 7 of the 8 GPUs of the node. The GPU on PCI bus 43 is broken and has no map.
 - The JSON row records `dom_variant` and the full map (`doms`).
 - Jobs before set `cdx` used `DOMS_A` on all boards. On variant B boards, do not compare the domain series of new jobs with old jobs.
+
+## Ridge-point kernel (`ridge/ridge.cu`)
+
+This kernel is for question 4 only (`results/ridge.md`). It is not `lm.cu`, and it has no phases and no tracer SMs.
+
+- One persistent CTA for each SM (224 KB of shared memory) and 2 warps. The launch has one CTA for each SM of the GPU
+  (148); the shared memory allows only one CTA on an SM. With n < 148 (config `n=`), the CTAs with an index of n or
+  more exit at once, so n SMs do the work. The block scheduler, not the kernel, selects which SMs these are.
+- Thread 0 (the producer) loads 16 KB A tiles from HBM into a ring of 12 slots with TMA. Each CTA reads its own part of a 4 GB buffer, so L2 does not supply the data again.
+- Warp 1 (the MMA warp) waits for a full slot. It then issues `tcgen05.mma` (M128 N256 K16, bf16) with the tile as A and a resident 32 KB B tile. One MMA is 128 cycles of tensor work.
+- The mean number of MMAs for each tile is I / 64, where I is the tensor FLOP per HBM byte. I = 0 is TMA only. I = inf is MMA only, with no HBM loads.
+- A 16 KB tile holds 4 K16 slices (128 B per row). With k MMAs for each tile, MMA j uses slice j % 4, so with k > 4 the
+  MMAs use the same data again. The FLOP count is correct, but the kernel is not a GEMM: k sets how often each byte
+  loaded from HBM is used. In this section k = MMAs per tile and n = the number of active SMs.
+- Thread 1 (the probe) reads `clock64` and globaltimer at the edges of the measured window. This gives the SM clock of the row.
+- The host reads the NVML energy counter at the same edges. This gives the board power.
+- `noload=1` makes the producer give each slot without a TMA load. This measures the MMA loop alone.
+- Arms change only the MMA-warp loop. `naive` is the base loop. `opt` adds three changes: K (a compile-time MMA count and unrolled slots), L (a non-blocking test of the next slot), C2 (one commit for each 2 tiles). The other arms are the single changes and their pairs.
+- The kernel does not read the accumulators, so the numerical result is not checked.
+- `ridge.cu` uses the shared `ptx.cuh`. Its host helpers are in `ridge/host.cuh`: the NVML sampler, the device init and the
+  config parser from `cap.cuh`, without the clock-domain map, so the kernel runs on any B200.
+- The rate is sensitive to small changes in the MMA and producer loops. After a change to `ptx.cuh` or `ridge.cu`, compare
+  the SASS of `ridge_kernel` (`cuobjdump -sass build/ridge/ridge`) with the SASS before the change.

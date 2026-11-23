@@ -96,7 +96,7 @@ Do not copy all of `harness/configs.py`, `harness/run.sh`, or `Makefile`, becaus
 - If the bus is not in the list, stop with an error. Do not use a default table.
 - Record the variant in the output JSON row as `"dom_variant":"A"` or `"B"`, and the full map as `"doms"`.
 
-CAUTION: `lm.cu` and `lq.cu` include `kernel/cap.cuh`. `kernel/ridge/ridge.cu` has its own copy in `kernel/ridge/cap.cuh`.
+CAUTION: `lm.cu` and `lq.cu` include `kernel/cap.cuh`. `kernel/ridge/ridge.cu` does not: its host helpers are in `kernel/ridge/host.cuh`.
 On variant B boards, this change alters the tracers and domain series of later lm and lq jobs.
 Write this in `kernel/README.md`. Old jobs used variant A on all boards.
 
