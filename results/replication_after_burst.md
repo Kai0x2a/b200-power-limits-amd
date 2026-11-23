@@ -3,7 +3,7 @@
 Why: the gap tables in heavy_after_burst.py (sets p2, l3) are the core data for the lasting effect of a burst on heavy
 work, and l3 also gives light work in the gap. The original runs (p2 24317, l3 24360) used boards 61, 9D, C3.
 This run used the same configs on boards 1B, 9D, C3, D1 (two boards new). 24 events per cell (4 boards x 6 rounds).
-Full tables: results/heavy_after_burst_24773.txt, results/light_after_burst_24773.txt
+Full tables: results/replication_after_burst_heavy.txt, results/replication_after_burst_light.txt
 (`JOB_P2=24773 JOB_L3=24773 python analysis/heavy_after_burst.py`, same for light_after_burst.py).
 
 ## Result: replicates

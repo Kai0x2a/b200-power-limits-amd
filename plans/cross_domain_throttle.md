@@ -18,7 +18,7 @@ Answer this question separately for each of the three limits:
 | Fast plateau | 2-10 ms | R2: spread of 0 to 10 MHz |
 | Sustained limit | 10-40, 40-400, 400-1200 ms | R2: spread of 7 to 16 MHz |
 
-R2 (`analysis/r2_domains.py`, `results/r2_domains.md`) cannot answer the question.
+R2 (`analysis/domain_clock_spread.py`, `results/domain_clock_spread.md`) cannot answer the question.
 In R2, all 8 domains do heavy work.
 This plan puts MMA on some domains and only the FFMA ruler on the other domains.
 
@@ -41,7 +41,7 @@ Also measure the lasting effect after the MMA stops, for each domain.
 
 Two map variants exist. Use the correct map on each board.
 
-Variant A. Boards `9D`, `C3`. This is the current `DOMS` table in `kernel/cap.cuh`:
+Variant A. Boards `9D`, `C3`. This is the current `DOMS` table in `kernel/common.cuh`:
 
 ```
 D0 (16): 0 1 16 17 32 33 48 49 64 65 142 143 144 145 146 147
@@ -80,24 +80,24 @@ Do not merge `domcheck`. Copy only the files that you need:
 
 ```
 git checkout -b xdomain ablations
-git checkout domcheck -- analysis/clock_domains.py kernel/smclock.cu results/clock_domains.md
+git checkout domcheck -- analysis/clock_domains.py kernel/clock_domains.cu results/clock_domains.md
 ```
 
 Then add the `dom` and `dom2` sets and the `smclock` build from `domcheck` by hand.
 Do not copy all of `harness/configs.py`, `harness/run.sh`, or `Makefile`, because they will conflict with the ablations versions.
 
-### 4.1 `kernel/cap.cuh`: one map for each board
+### 4.1 `kernel/common.cuh`: one map for each board
 
 - Keep two tables, `DOMS_A` and `DOMS_B`.
 - Select the table from `D.bus`. Variant B: `1B`, `52`, `61`, `D1`, `DF`. Variant A: `9D`, `C3`.
 - If the bus is not in the list, stop with an error. Do not use a default table.
 - Record the variant in the output JSON row as `"dom_variant":"A"` or `"B"`, and the full map as `"doms"`.
 
-CAUTION: `lm.cu` and `lq.cu` include `kernel/cap.cuh`. `kernel/ridge/ridge.cu` does not: its host helpers are in `kernel/ridge/host.cuh`.
+CAUTION: `burst.cu` and `schedule.cu` include `kernel/common.cuh`. `kernel/ridge/ridge.cu` does not: its host helpers are in `kernel/ridge/host.cuh`.
 On variant B boards, this change alters the tracers and domain series of later lm and lq jobs.
 Write this in `kernel/README.md`. Old jobs used variant A on all boards.
 
-### 4.2 `kernel/lm.cu`: MMA on complete domains
+### 4.2 `kernel/burst.cu`: MMA on complete domains
 
 Add the config key `mdom=<list>`, for example `mdom=0.3.4.5.6.7`. The separator is `.`, because the config uses commas in `pat`.
 
@@ -153,7 +153,7 @@ Use the per-domain series of the binned trace (series 0-7) and the `doms` field 
 
 Windows after the start of the M phase: 0-0.3, 0.3-1, 1-2, 2-10, 10-40, 40-400, and 400-1200 ms.
 Windows after the end of the M phase: 0-20, 20-50, 50-100, and 100-300 ms.
-Use the time-mean clock in each window, not the median. The reason is in `s3_smodel.py`, function `wmean()`.
+Use the time-mean clock in each window, not the median. The reason is in `light_work_vs_clock.py`, function `wmean()`.
 
 For each arm, board, and window, calculate:
 
@@ -177,7 +177,7 @@ Tables in the report:
 6. After the MMA stops: the clock of the light domains against the clock of the MMA domains. Do the light domains also have a lasting effect?
 
 Rule for a claim: claim an effect only if it has the same sign on all boards and it is more than 20 MHz.
-This rule is the same as the rule in `q4_sched.py`.
+This rule is the same as the rule in `schedule_fixed_quota.py`.
 
 ## 7. Predictions
 

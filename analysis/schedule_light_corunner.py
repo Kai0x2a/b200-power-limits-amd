@@ -1,4 +1,4 @@
-"""Clock levers (build/lq), sets qo and qk (jobs in lmdata.JOBS or JOB_QO / JOB_QK).
+"""Clock levers (build/schedule), sets qo and qk (jobs in lmdata.JOBS or JOB_QO / JOB_QK).
 qo: order after a burst. Gain of the copy-(or chase-)in-slot arm over the FFMA-in-slot arm, T_HFX / T_HXF - 1, per data fill.
 qk: SM split with co-runner X (P chase, F FFMA, C copy). Gain of S<n>-X over Ap-X, T_Ap / T_S - 1, per data fill.
 Cap-attributable part = (1 + urand gain) / (1 + zero gain) - 1. Claimable = same sign on all boards and |value| > 1 %.
@@ -6,7 +6,7 @@ Time per arm = last SM to finish. Medians per board over rounds; cells are media
 import collections
 import numpy as np
 from lmdata import F, table, h2
-from q6_tradeoff import load, per_board, ph
+from schedule_shared_pools import load, per_board, ph
 
 KC, KF, KP = (2, 4), (5, 6), (7, 8)   # copy, FFMA, chase (quota and pool kinds)
 

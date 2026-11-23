@@ -15,11 +15,18 @@ for s in "$@"; do
   cp "$c" "$out.cfg"
   SP=""; if [ "$s" = wa ]; then $PY -I harness/nvml.py sample 900 "$LM_OUT/inst_${J}_r$R.csv" & SP=$!; fi
   echo "set $s start $(date +%T)"
-  BIN=./build/lm; case "$s" in dom*) BIN=./build/smclock;;    # the clock-domain kernel
-    q*) BIN=./build/lq;;                                     # the schedule kernel
-    ridge_*|below_*) BIN=./build/ridge/ridge;;              # the ridge-point kernel (below_*: results/ridge_below.md)
-    belowb*|bx*_ref*) BIN=./build/ridge_below/below;;       # kernel/ridge/below.cu (phase B; bx*_ref*: A/B reference rows)
-    bx*) t=${s#bx}; BIN=./build/ridge_bx/${t%%_*};; esac    # phase C: set bx<tag>_* runs build/ridge_bx/<tag>
+  case "$s" in                                                # the binary for each set (kernel/README.md)
+    dom*) BIN=clock_domains;;                                 # clock-domain map
+    q*) BIN=schedule;;                                        # schedule kernel
+    ridge_*|below_*) BIN=ridge/ridge;;                        # ridge-point kernel (below_*: results/ridge_below.md)
+    belowb*|bx*_ref*) BIN=ridge/producer_variants;;           # phase B of results/ridge_below.md; bx*_ref*: A/B reference rows
+    bxring*) BIN=ridge/ring_size;;                            # phase C sets bx<tag>_*
+    bxts*) BIN=ridge/tile_timestamps;;
+    bxbox*) BIN=ridge/tma_box;;
+    bxmp*) BIN=ridge/producer_threads;;
+    *) BIN=burst;;                                            # burst kernel (all other sets)
+  esac
+  BIN=./build/$BIN
   LM_TAG=${s}_r$R $BIN < "$c" > "$out.jsonl" 2> "$out.err"
   echo "set $s exit $? end $(date +%T) rows $(wc -l < "$out.jsonl")"
   if [ "$s" = qz ]; then $PY -I analysis/qz_check.py "$out.jsonl" || { echo "qz smoke FAILED, stopping"; exit 5; }; fi

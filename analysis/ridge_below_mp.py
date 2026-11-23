@@ -1,6 +1,6 @@
 """Experiment mp (phase C of results/ridge_below.md): more than one producer per SM. results/ridge_below_mp.md.
-Kernel: build/ridge_bx/mp = kernel/ridge/bx_mp.cu (below.cu + np = producers per CTA, cps = CTAs per SM, ns = ring slots per CTA).
-Reference: build/ridge_below/below (set bxmp_ref). Data: data/ridge/ (set LM_DATA=<dir>[:<dir>] to read other directories).
+Kernel: build/ridge/producer_threads = kernel/ridge/producer_threads.cu (producer_variants.cu + np = producers per CTA, cps = CTAs per SM, ns = ring slots per CTA).
+Reference: build/ridge/producer_variants (set bxmp_ref). Data: data/ridge/ (set LM_DATA=<dir>[:<dir>] to read other directories).
 Cycles per tile per SM = n x 16384 B x f / (bytes per s), f = probe clock of the row (all CTAs of the SM counted).
 Tables: median [min, max] over boards (per-board median over rounds first).
 Usage (from analysis/):  python ridge_below_mp.py"""
@@ -49,7 +49,7 @@ def main():
     bd = sorted({k[0] for k in g})
     print(f'# mp: job {jobs("bxmp")}, boards {", ".join(bd)}, hangs {h1 + h2}\n')
     # A/B
-    print('## A/B: bxmp_ab (build/ridge_bx/mp, defaults) against bxmp_ref (build/ridge_below/below pv = 0), n = 148\n')
+    print('## A/B: bxmp_ab (build/ridge/producer_threads, defaults) against bxmp_ref (build/ridge/producer_variants pv = 0), n = 148\n')
     print('| arm | I | data | rate ref | rate mp | mp / ref - 1, % per board: median [min, max] | MHz ref | MHz mp |')
     print('|---' * 8 + '|')
     for a, I in (('naive', '0'), ('opt', '128'), ('opt', '192')):

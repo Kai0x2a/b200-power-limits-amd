@@ -1,8 +1,8 @@
 # Scheduling trade-off (follow-up to G4), job 24672
 
-Kernel: build/lq with shared work pools (Hp, Cp) and two SM groups (nh, patb). Same total work as G4 (HQ x 148 MMA batches,
+Kernel: build/schedule with shared work pools (Hp, Cp) and two SM groups (nh, patb). Same total work as G4 (HQ x 148 MMA batches,
 CQ x 148 MB copy). 4 boards, 5 rounds, hr=none (no FFMA anywhere). Light work = HBM copy only (s ~ 0.19).
-Tables: `python analysis/q6_tradeoff.py` (qd, qt); pooled-baseline comparison below.
+Tables: `python analysis/schedule_shared_pools.py` (qd, qt); pooled-baseline comparison below.
 
 ## qd: why chunked copies are slow (knob: what sits between 15 copy chunks)
 - No gap (G0.001): no cost (+0.00 ms per chunk). The phase boundary itself is free.
@@ -41,7 +41,7 @@ SM splits (n SMs start on heavy, 148 - n on copy, both drain the shared pools) v
 - The gain is an overlap gain, not a cap gain: without the cap it is larger (+11.5-13 %). The cap takes 2.7-3.7 points of
   it, because the copy adds power while the heavy work runs (heavy clock in S112: 1568-1578 MHz on the heavy group).
 - Order (heavy first or copy first) does not matter (Ac = Ap within 0.1 %).
-- Later result (results/q7_clocklever.md): with a low-power co-runner (chase or FFMA) in place of copy, the split gets a positive,
+- Later result (results/schedule_light_corunner.md): with a low-power co-runner (chase or FFMA) in place of copy, the split gets a positive,
   claimable cap part (+6.6 to +10.6 %). The conclusion above holds only for the copy co-runner.
 - The cap part in this file is the ratio (1 + urand) / (1 + zero) - 1, not a difference of points.
 - Not measured: a split with the faster (lockstep) copy pattern. In absolute time the pooled S112 ties A

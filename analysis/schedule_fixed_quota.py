@@ -1,4 +1,4 @@
-"""G4: schedule test with fixed work (build/lq). Set q4, job 24634. Knob: the schedule. Same MMA batches and copy bytes per SM in every arm.
+"""G4: schedule test with fixed work (build/schedule). Set q4, job 24634. Knob: the schedule. Same MMA batches and copy bytes per SM in every arm.
 Arms: A = all heavy then all copy; B40/B20/B80 = 15/30/8 chunks of (heavy, copy); D40 = 15 x (heavy chunk, 20 ms idle), then all copy.
 Cap-attributable gain of arm X = (T_A / T_X)_urand / (T_A / T_X)_zero. Time split (adds exactly per SM, median SM): heavy, copy, idle.
 Energy from the board energy counter (coarse: about +-50 J per launch at this length; read as secondary).

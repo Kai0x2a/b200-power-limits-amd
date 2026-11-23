@@ -4,7 +4,7 @@ Question: at I = 128 and 192 (below the ridge, I = 304) the ridge kernel (`kerne
 SMs, urand data) gets only 84-85 % of the roofline at its measured SM clock (`results/ridge.md`, Outcome point 5).
 At I >= 256 it gets 99.7-100 %. What limits the rate below the ridge, and how does the loss depend on the SM clock?
 
-Rerun (2026-11-23): `results/ridge_one.md` (job 25160) repeats np = 1 (`ridge.cu`) and np = 2 (`bx_mp.cu`) at I = 128-512
+Rerun (2026-11-23): `results/ridge_one.md` (job 25160) repeats np = 1 (`ridge.cu`) and np = 2 (`producer_threads.cu`) at I = 128-512
 in one job with the ridge curve. Result there: np = 2 gets 99.4 % / 100.0 % of the roofline at the row clock (I = 128 / 192),
 the rate rises 6.4 % / 2.3 %, and the clock falls 1163 to 713 MHz / 1040 to 887 MHz. At I = 256-512 np = 2 is 0.7-1.3 %
 slower (random data). The blog uses those values; the numbers below are from jobs 25154 / 25155.
@@ -58,7 +58,7 @@ does not use them as results.
 - **Result.** Below the ridge the kernel gets 99.5-99.9 % of the roofline at its clock. The rate rises 6.6 % at
   I = 128 and 1.8 % at I = 192. The cap lowers the clock and takes back most of the gain.
 - **What did not change.** `kernel/ridge/ridge.cu` is not changed. The two-producer kernel is the study kernel
-  `kernel/ridge/bx_mp.cu`. Its np = 1 path is within 1 % of `ridge.cu` (A/B below).
+  `kernel/ridge/producer_threads.cu`. Its np = 1 path is within 1 % of `ridge.cu` (A/B below).
 
 ## How the study found it
 
@@ -85,17 +85,17 @@ Their numbers trace to the script outputs at the end of each file.
 
 - **Kernels.**
   - `build/ridge/ridge` (`kernel/ridge/ridge.cu`, not changed): sets below_n, below_ab, below_ridgeref, below_rrz*.
-  - `build/ridge_below/below` (`kernel/ridge/below.cu`): a copy of `ridge.cu` with producer variants (`pv=`) and heater
+  - `build/ridge/producer_variants` (`kernel/ridge/producer_variants.cu`): a copy of `ridge.cu` with producer variants (`pv=`) and heater
     blocks (`h=`, `hdata=`). Only arms naive and opt. P0 = the `ridge.cu` producer. PT = timer read once per 16 tiles.
     PH = two 64-row boxes (8 KB) per slot. P1D = one 16 KB `cp.async.bulk` per slot. D6 / D3 / D1 = at most 6 / 3 / 1
     loads in flight. Heater blocks run the I = inf MMA loop on a resident tile and lower the chip clock through the cap.
-  - `build/ridge_bx/<tag>` (`kernel/ridge/bx_<tag>.cu`, tags ring, ts, box, mp): copies of `below.cu` for phase C.
+  - `build/ridge_bx/<tag>` (`kernel/ridge/bx_<tag>.cu`, tags ring, ts, box, mp): copies of `producer_variants.cu` for phase C.
 - **Codegen checks** (the loop is codegen-sensitive). Before we used a binary, we compared the SASS of the MMA loop and
   the producer loop with the reference, and did an A/B on the same boards in the same job (limit: 1 % per board).
-  - `below.cu` P0 against `ridge.cu`: the MMA loop has the same instructions. The producer loop has a small change of
+  - `producer_variants.cu` P0 against `ridge.cu`: the MMA loop has the same instructions. The producer loop has a small change of
     the order of the integer ops. A/B (job 25135, 12 keys): -0.57 to +0.14 % per board. Passed.
-  - ring, ts, box, mp at their default setting against `below.cu`: see each file. All passed.
-  - `bx_mp.cu` np = 1 against `ridge.cu` for the ridge rerun: same MMA loop. About 72 more setup instructions are before
+  - ring, ts, box, mp at their default setting against `producer_variants.cu`: see each file. All passed.
+  - `producer_threads.cu` np = 1 against `ridge.cu` for the ridge rerun: same MMA loop. About 72 more setup instructions are before
     the loops. A/B in job 25154 (same job, sets run one after the other): **FAILED** at one key (opt I = 320 zero,
     board 9D, +3.66 %). All other keys were within 0.95 %. We did the A/B again in job 25155 with the binaries in
     alternate sets (bxmp_rrza, below_rrza, bxmp_rrzb, below_rrzb): largest difference 0.04 %. **Passed.** The first rows
@@ -116,7 +116,7 @@ Their numbers trace to the script outputs at the end of each file.
 | Jobs | Phase A/B: 25131-25135. Phase C: ring 25139/25140, mp 25141/25144/25147/25149/25150, ts 25142/25146/25151, box 25143/25148. Ridge rerun: 25153 (smoke), 25154, 25155 (A/B repeat). |
 | Boards | Phase A/B and C: 52, 61, 9D, C3. Ridge rerun: 1B, 52, 61, 9D. Smokes: other boards. Bus 43 not used (defective). |
 | Hangs | 0 in all jobs used |
-| Not used | Job 25130 (below_smoke ran the wrong binary, `build/lm`; cancelled after 30 s). |
+| Not used | Job 25130 (below_smoke ran the wrong binary, `build/burst`; cancelled after 30 s). |
 
 ## Ridge rerun: one and two producers (jobs 25154, 25155; `python ridge_below_rr.py`)
 
@@ -373,7 +373,7 @@ The scripts read the rows `<set>_<job>_r<rank>.jsonl` in `LM_DATA`. If a set has
 
 # below_ab + belowb (job 25135): boards 52, 61, 9D, C3, hangs 0
 
-## A/B: build/ridge/ridge (below_ab) against build/ridge_below/below pv = 0 (belowb_ab), n = 148
+## A/B: build/ridge/ridge (below_ab) against build/ridge/producer_variants pv = 0 (belowb_ab), n = 148
 
 | arm | I | data | rate ridge | rate below | below / ridge - 1, % (per board: median [min, max]) | MHz ridge | MHz below |
 |---|---|---|---|---|---|---|---|

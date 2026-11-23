@@ -1,4 +1,4 @@
-"""HM: does HBM bandwidth follow the SM clock? Set hm (build/lm logs NVML_CLOCK_MEM as nv_memmhz at 1 ms).
+"""HM: does HBM bandwidth follow the SM clock? Set hm (build/burst logs NVML_CLOCK_MEM as nv_memmhz at 1 ms).
 Clock locking is not permitted for users, so the cap is the lever: 10 slices of light kind X (4 ms each), each right after an
 H30 burst (after H300). urand: the cap cuts the SM clock in the slices. zero: no cut (control, same schedule). rest: no bursts.
 Per slice: speed = work(urand) / work(zero), c = time-mean SM clock (urand) / (zero) (all-SM clock64 series).
@@ -27,7 +27,7 @@ def mem(r, a=None, b=None):
 
 def main():
     R = load('hm')
-    if 'nv_memmhz' not in R[0]: raise SystemExit('rows have no nv_memmhz: rebuild build/lm (make)')
+    if 'nv_memmhz' not in R[0]: raise SystemExit('rows have no nv_memmhz: rebuild build/burst (make)')
     boards = sorted({r['gpu'] for r in R})
     print(f'rows: {len(R)} (reset_ok), boards: {", ".join(boards)}')
 
@@ -78,7 +78,7 @@ def main():
     h2('Summary: light work in 4 ms slices between H30 bursts, urand against zero (median [min, max] over boards)')
     table(['kind', 'SM clock cut %', 'speed loss %', 'loss / cut', 's fit', 'zero / rest speed', 'BW urand TB/s', 'BW zero TB/s', 'HBM MHz in urand slices', 'boards'], out)
     print('\nzero / rest speed: the same slices with zero-data bursts against no bursts at all (1.000 = the zero burst itself does not slow X).')
-    print('BW = (bytes read + written) / slice time, the lm copy counter (= DRAM bytes by ncu for the first 50 ms of copy).')
+    print('BW = (bytes read + written) / slice time, the copy counter of the burst kernel (= DRAM bytes by ncu for the first 50 ms of copy).')
 
     # 3. long arm: copy after a 1500 ms burst
     h2('Copy (40 ms) right after a 1500 ms burst, urand against zero')

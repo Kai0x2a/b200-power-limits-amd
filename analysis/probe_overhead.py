@@ -1,4 +1,4 @@
-"""Does the clock-probe warp ("ruler" in lm.cu) change what it measures? hr=all (probe FFMA on every SM in bursts, as in every other set) vs
+"""Does the clock-probe warp ("ruler" in burst.cu) change what it measures? hr=all (probe FFMA on every SM in bursts, as in every other set) vs
 hr=tracer (only on the 8 tracer SMs). sliced=1 cuts each burst into 10 ms phases (a check that phase edges cost nothing).
 Set rul. Per GPU: median over events; table: median [min, max] over GPUs; delta = tracer - all (relative for TFLOPS)."""
 import collections
@@ -6,14 +6,14 @@ import numpy as np
 from lmdata import load, burst_event, wmed, stats, table, h2
 
 def ev(r):
-    e = burst_event(r)      # lm merges adjacent H phases, so the sliced burst is one phase here
+    e = burst_event(r)      # the burst kernel merges adjacent H phases, so the sliced burst is one phase here
     return dict(tf=e['tf'], first=e['first'], plat=e['plat'], late=e['late'], ton=e['ton'], post=wmed(r, e['b'], e['b'] + 20), W=r['P_W_counter'])
 
 if __name__ == '__main__':
     h2('Clock probe on all SMs vs on 8 tracer SMs')
     g = collections.defaultdict(lambda: collections.defaultdict(list))
     for r in load('rul'):
-        hs = [int(x[1:]) for x in r['pat'].split(',') if x.startswith('H')]      # lm merges adjacent H phases: use the pattern
+        hs = [int(x[1:]) for x in r['pat'].split(',') if x.startswith('H')]      # the burst kernel merges adjacent H phases: use the pattern
         g[(sum(hs), int(len(hs) > 1), r['data'], r['cfg']['hr'])][r['gpu']].append(ev(r))
     med = {k: {gpu: {f: np.nanmedian([e[f] for e in v]) for f in v[0]} for gpu, v in d.items()} for k, d in g.items()}
     M = [('tf', 'MMA TFLOPS', '%.0f', 1), ('first', 'clock first ms', '%.0f', 0), ('plat', 'clock 2-10 ms', '%.0f', 0), ('late', 'clock last 10 ms', '%.0f', 0),

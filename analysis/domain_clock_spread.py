@@ -1,5 +1,5 @@
 """R2: do the three limiter behaviours act per clock domain or chip-wide? Existing data, no new GPU time.
-Series 0-7 of each trace = one tracer SM per clock domain (domain map: kernel/cap.cuh DOMS, measured on one GPU).
+Series 0-7 of each trace = one tracer SM per clock domain (domain map: kernel/common.cuh DOMS, measured on one GPU).
 Sets: l1 (one 500 ms burst, n = 96..148, 3 GPUs) and wa/w4 + w4long (2 GPUs). n = actual nA.
 Per row and domain: clock in 0-0.3, 0.3-1, 2-10, 10-30, 80-380, 430-490 ms after the burst start, and the first-step time
 (first t >= 10 ms where the 1 ms-smoothed clock stays >= 20 MHz below its 10-30 ms level for 5 ms).

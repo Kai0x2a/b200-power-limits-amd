@@ -7,9 +7,9 @@ Each launch: G50, M1200, G300, gap=dense (ruler FFMA on every SM in every phase)
 domains in mdom (arms L0-L4, B0) or on mk=112 SMs spread over all domains (S112). Each arm has data=urand (cap acts) and zero.
 Per row and window: c_L = SM-weighted time-mean clock of the light domains, c_H = the same for the MMA domains (trace series
 0-7 = median over the SMs of one domain, from the row's own map `doms`). dL = c_L(urand) - c_L(zero), dH likewise, per board;
-k = dL / dH where |dH| >= 40 MHz. Time means, not medians (s3_smodel.wmean). Per board: median over the 3 rounds.
+k = dL / dH where |dH| >= 40 MHz. Time means, not medians (light_work_vs_clock.wmean). Per board: median over the 3 rounds.
 Tables: median [min, max] over boards, variant A and B boards in separate rows.
-Claim rule (q4_sched): an effect counts only if it has the same sign on all boards and the median is more than 20 MHz.
+Claim rule (schedule_fixed_quota): an effect counts only if it has the same sign on all boards and the median is more than 20 MHz.
 The predictions in the plan are a reference only; they are listed at the end and do not drive the tables."""
 import collections, glob, json, os, re
 import numpy as np

@@ -1,6 +1,6 @@
 # G3: s-model sweep (light work after a burst)
 
-Knob: clock, set by the burst before (B = 500 / 100 / 30 ms). Control: same light kind after reset (B = 0); zero-data B = 500 (no cut); s fitted on B = 500, tested on B = 100 and 30. Job 24636. Script: analysis/s3_smodel.py.
+Knob: clock, set by the burst before (B = 500 / 100 / 30 ms). Control: same light kind after reset (B = 0); zero-data B = 500 (no cut); s fitted on B = 500, tested on B = 100 and 30. Job 24636. Script: analysis/light_work_vs_clock.py.
 
 Method note: the window clock is the time-mean of the trace. A first version used the median and missed by up to 3 points while the clock recovers inside a window; the change was made after seeing the data, for the reason in wmean().
 

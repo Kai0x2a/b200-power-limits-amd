@@ -1,4 +1,4 @@
-"""Smoke gate for the lq pool / group extension (set qz). Exit 1 on any failure, so run.sh stops before qd / qt."""
+"""Smoke gate for the schedule-kernel pool / group extension (set qz). Exit 1 on any failure, so run.sh stops before qd / qt."""
 import json, sys
 bad = 0
 for l in open(sys.argv[1]):

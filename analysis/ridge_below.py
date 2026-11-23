@@ -7,7 +7,7 @@ Per key: median over the rounds of a board; tables give median [min, max] over b
 Sets:
   below_n   (build/ridge/ridge): SM-count sweep n = 8-148, naive I = 0 (TMA only), opt I = 128 / 192; zero (no cap)
             and urand.
-  below_ab  (build/ridge/ridge) and belowb (build/ridge_below/below, kernel/ridge/below.cu): A/B rows (same keys),
+  below_ab  (build/ridge/ridge) and belowb (build/ridge/producer_variants, kernel/ridge/producer_variants.cu): A/B rows (same keys),
             heater rows (n = 32 stream SMs + h heater SMs that run MMA only, no HBM), producer variants pv:
             0 = P0 (ridge.cu), 1 = PT (stop test once per 16 tiles), 2 = PH (two 8 KB TMA boxes), 3 = P1D (1-D bulk
             copy), 4 / 5 / 6 = D6 / D3 / D1 (at most 6 / 3 / 1 loads in flight).
@@ -89,7 +89,7 @@ def mode_b():
     ga, ha = load('below_ab'); gb, hb = load('belowb')
     print(f'# below_ab + belowb (job {jobs("belowb")}): boards {", ".join(boards(gb))}, hangs {ha + hb}\n')
     # A/B: same keys, ridge (below_ab) against below pv = 0, h = 0 (belowb_ab)
-    print('## A/B: build/ridge/ridge (below_ab) against build/ridge_below/below pv = 0 (belowb_ab), n = 148\n')
+    print('## A/B: build/ridge/ridge (below_ab) against build/ridge/producer_variants pv = 0 (belowb_ab), n = 148\n')
     print('| arm | I | data | rate ridge | rate below | below / ridge - 1, % (per board: median [min, max]) | MHz ridge | MHz below |')
     print('|---' * 8 + '|')
     keys = sorted({(k[2], k[3], k[4]) for k in ga}, key=lambda x: (x[1] == 'inf', int(x[1]) if x[1] != 'inf' else 0, x[2]))

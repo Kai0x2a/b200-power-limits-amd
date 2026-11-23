@@ -1,6 +1,6 @@
 # G1 k: kappa per window from direct MMA counts
 
-Knob: n (actual partition size, multiples of 8). Control: zero-data twin (no cap). Job 24633. Script: analysis/k_kappa.py.
+Knob: n (actual partition size, multiples of 8). Control: zero-data twin (no cap). Job 24633. Script: analysis/mma_per_cycle_by_sm_count.py.
 
 ## Cap loss per n and window: 1 - rate(urand) / rate(zero), % ; clock (MHz, urand)
 

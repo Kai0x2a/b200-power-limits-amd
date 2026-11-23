@@ -1,14 +1,14 @@
-// bx_mp.cu: experiment 'mp' (phase C of results/ridge_below.md): more than one producer per SM. A copy of below.cu with:
+// producer_threads.cu: experiment 'mp' (phase C of results/ridge_below.md): more than one producer per SM. A copy of producer_variants.cu with:
 //   - np=1|2 (template NP): np = 2 runs a second producer thread (thread 64, warp 2, an otherwise idle warp; the CTA has 96
-//     threads). Producer k issues the tiles t with t % 2 == k, same ring, same barriers. np = 1 is below.cu (pv = 0).
+//     threads). Producer k issues the tiles t with t % 2 == k, same ring, same barriers. np = 1 is producer_variants.cu (pv = 0).
 //   - ns=<slots> (template S; 12 default, 6 for I = 0 without the B tile, 4 / 8 for opt): ring slots per CTA.
-//   - cps=1|2 (CTAs per SM; key absent = below.cu block selection): the grid has cps x 148 blocks; a block reads its %smid
+//   - cps=1|2 (CTAs per SM; key absent = producer_variants.cu block selection): the grid has cps x 148 blocks; a block reads its %smid
 //     and is active if smid < n; the k-th block on an SM (global atomic) gets ring region smid * cps + k. The dynamic smem
 //     is set so that cps CTAs fit on an SM (cps = 1: the full 225 KB, so no second CTA lands on the SM). n = number of SMs;
 //     the rate and cycles per tile are per SM (the tiles of all CTAs on the SM). The JSON has cps_min / cps_max = the least /
 //     most CTAs with traffic on one active SM, and bal = median over the SMs of the smaller / larger CTA bytes.
-// Below: the header of below.cu follows.
-// below.cu: phase B of results/ridge_below.md (the loss below the ridge). A copy of ridge.cu (commit 014c66f) with:
+// Below: the header of producer_variants.cu follows.
+// producer_variants.cu: phase B of results/ridge_below.md (the loss below the ridge). A copy of ridge.cu (commit 014c66f) with:
 //   - producer variants (template PV; P0 = the ridge.cu producer):
 //       PV 1 = PT : the stop test (globaltimer read) once per 16 tiles, not on each tile
 //       PV 2 = PH : two TMA boxes of 64 rows (8 KB each) per slot, the same 16 KB and the same smem layout
@@ -18,7 +18,7 @@
 //                   full[t - D]); the ring and the MMA side are unchanged. D1 = one load at a time (the load latency).
 //   - heater blocks (config h=<int> hdata=zero|urand): blocks n <= b < n + h run the I = inf MMA loop (no HBM loads) on
 //     their own SMs. They load the chip to set the power cap (the clock) without HBM traffic. Only blocks b < n count.
-// Built only as build/ridge_below/below (arms naive and opt). ridge.cu is not changed.
+// Built only as build/ridge/producer_variants (arms naive and opt). ridge.cu is not changed.
 // ridge.cu: the power cap at the ridge point, with a naive and an optimized MMA issue loop (B200, sm_100a, bf16).
 // Results: results/ridge.md. Setup: kernel/README.md (section "Ridge-point kernel"). Main arm: opt.
 //
@@ -376,7 +376,7 @@ int main() {
     if (p.noload && p.I <= 0) { fprintf(stderr, "noload needs I > 0\n"); return 1; }
     const int pv = (int)c.d("pv", 0);
     p.n_heat = (int)c.d("h", 0); p.hdata = c.s("hdata", "zero") == "urand";
-    const int np = (int)c.d("np", 1), ns = (int)c.d("ns", 12), cps = (int)c.d("cps", 0);   // cps = 0: block-index selection (below.cu)
+    const int np = (int)c.d("np", 1), ns = (int)c.d("ns", 12), cps = (int)c.d("cps", 0);   // cps = 0: block-index selection (producer_variants.cu)
     if (cps < 0 || cps > 2 || (cps && p.n_heat)) { fprintf(stderr, "cps must be 0, 1, 2 and h = 0\n"); return 1; }
     if (ns == 6 && p.I != 0) { fprintf(stderr, "ns = 6 has no B tile: I = 0 only\n"); return 1; }
     KF kf = pick_kernel(v, p.I / 64, np, ns, pv);

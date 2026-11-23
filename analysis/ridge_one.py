@@ -1,7 +1,7 @@
 """One job for all the ridge numbers (harness/configs.py, sets ridge_one_a/b and bxmp_one_a/b).
 
 ridge_one: build/ridge/ridge (np = 1), opt at I = 128-2048, naive I = 0 / inf, urand / zero, n = 148; n = 96 zero rows.
-bxmp_one: build/ridge_bx/mp, opt np = 2 at I = 128-512 (urand / zero), naive I = 0 / inf zero.
+bxmp_one: build/ridge/producer_threads, opt np = 2 at I = 128-512 (urand / zero), naive I = 0 / inf zero.
 The a and b files of a set are the two rounds. Per key: median over the rounds of a board; tables give median [min, max]
 over boards. The n = 148 curve (rate, clock, share of the roofline) is ridge.py curve with RIDGE_SET=one.
   roofline at the row clock = min(I x BW, n x 8192 FLOP per cycle x f); BW = the naive I = 0 zero row (same set, board, n).

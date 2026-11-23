@@ -2,35 +2,33 @@ NVCC ?= /usr/local/cuda/bin/nvcc
 ARCH ?= -gencode arch=compute_100a,code=sm_100a
 LIBS = -L/usr/local/cuda/targets/x86_64-linux/lib/stubs -lnvidia-ml -lcuda
 
-all: build/lm build/lq build/smclock build/ridge/ridge build/ridge_below/below
+all: build/burst build/schedule build/clock_domains build/ridge/ridge below
 
-build/lm: kernel/lm.cu kernel/cap.cuh kernel/ptx.cuh
+build/burst: kernel/burst.cu kernel/common.cuh kernel/ptx.cuh
 	@mkdir -p build
-	$(NVCC) -Ikernel $(ARCH) -O3 -std=c++17 -lineinfo -o $@ kernel/lm.cu $(LIBS)
+	$(NVCC) -Ikernel $(ARCH) -O3 -std=c++17 -lineinfo -o $@ kernel/burst.cu $(LIBS)
 
-build/lq: kernel/lq.cu kernel/cap.cuh kernel/ptx.cuh
+build/schedule: kernel/schedule.cu kernel/common.cuh kernel/ptx.cuh
 	@mkdir -p build
-	$(NVCC) -Ikernel $(ARCH) -O3 -std=c++17 -lineinfo -o $@ kernel/lq.cu $(LIBS)
+	$(NVCC) -Ikernel $(ARCH) -O3 -std=c++17 -lineinfo -o $@ kernel/schedule.cu $(LIBS)
 
-build/smclock: kernel/smclock.cu kernel/ptx.cuh
+build/clock_domains: kernel/clock_domains.cu kernel/ptx.cuh
 	@mkdir -p build
-	$(NVCC) -Ikernel $(ARCH) -O3 -std=c++17 -lineinfo -o $@ kernel/smclock.cu $(LIBS)
+	$(NVCC) -Ikernel $(ARCH) -O3 -std=c++17 -lineinfo -o $@ kernel/clock_domains.cu $(LIBS)
 
 build/ridge/ridge: kernel/ridge/ridge.cu kernel/ridge/host.cuh kernel/ptx.cuh
 	@mkdir -p build/ridge
 	$(NVCC) -Ikernel/ridge $(ARCH) -O3 -std=c++17 -lineinfo -o $@ kernel/ridge/ridge.cu $(LIBS)
 
-build/ridge_below/below: kernel/ridge/below.cu kernel/ridge/host.cuh kernel/ptx.cuh
-	@mkdir -p build/ridge_below
-	$(NVCC) -Ikernel/ridge $(ARCH) -O3 -std=c++17 -lineinfo -o $@ kernel/ridge/below.cu $(LIBS)
-
-# phase C of results/ridge_below.md: make build/ridge_bx/<tag> builds kernel/ridge/bx_<tag>.cu (tags ring, ts, box, mp)
-build/ridge_bx/%: kernel/ridge/bx_%.cu kernel/ridge/host.cuh kernel/ptx.cuh
-	@mkdir -p build/ridge_bx
+# results/ridge_below.md: producer_variants.cu (phase B) and its copies for phase C (ring_size, tile_timestamps, tma_box,
+# producer_threads). Each is ridge.cu with extra knobs; build/ridge/<name> builds kernel/ridge/<name>.cu.
+BELOW = producer_variants ring_size tile_timestamps tma_box producer_threads
+$(addprefix build/ridge/,$(BELOW)): build/ridge/%: kernel/ridge/%.cu kernel/ridge/host.cuh kernel/ptx.cuh
+	@mkdir -p build/ridge
 	$(NVCC) -Ikernel/ridge $(ARCH) -O3 -std=c++17 -lineinfo -o $@ $< $(LIBS)
 
 ridge: build/ridge/ridge
-below: build/ridge_below/below build/ridge_bx/ring build/ridge_bx/ts build/ridge_bx/box build/ridge_bx/mp
+below: $(addprefix build/ridge/,$(BELOW))
 
 cfg:
 	python3 harness/configs.py

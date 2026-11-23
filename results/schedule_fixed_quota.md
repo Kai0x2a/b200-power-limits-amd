@@ -1,6 +1,6 @@
 # G4: schedule test with fixed work
 
-Knob: schedule (A, B40, B20, B80, D40). Control: arm A (naive); zero-data twin of every arm. Job 24634. Script: analysis/q4_sched.py.
+Knob: schedule (A, B40, B20, B80, D40). Control: arm A (naive); zero-data twin of every arm. Job 24634. Script: analysis/schedule_fixed_quota.py.
 
 ## hr=none: time per arm (ms) and split into heavy / copy / idle phases (median SM), median [min, max] over boards
 

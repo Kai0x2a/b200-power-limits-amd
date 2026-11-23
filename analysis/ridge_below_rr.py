@@ -1,6 +1,6 @@
 """Ridge curve with one and two producer threads (follow-up of results/ridge_below_mp.md).
 
-Sets: bxmp_ridge (build/ridge_bx/mp: opt at I = 128-512 with np = 1 and np = 2, naive I = 0 / inf anchors) and
+Sets: bxmp_ridge (build/ridge/producer_threads: opt at I = 128-512 with np = 1 and np = 2, naive I = 0 / inf anchors) and
 below_ridgeref (build/ridge/ridge, the same keys without np), same job, same boards, n = 148, urand / zero pairs.
 Data and job: see ridge_below_data.py (LM_DATA, JOB_<SET>).
 Per key: median over the rounds of a board; tables give median [min, max] over boards.

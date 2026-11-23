@@ -2,10 +2,10 @@
 
 Question: is there a schedule of the same work that is faster because the cap keeps a higher clock?
 The test is the cap-attributable part = (1 + urand gain) / (1 + zero gain) - 1. With zero data, the cap does not act.
-Kernel: build/lq with two new light kinds, FFMA (Fq/Fp) and pointer chase (Pq/Pp). hr=none. 5 rounds, urand/zero pairs.
+Kernel: build/schedule with two new light kinds, FFMA (Fq/Fp) and pointer chase (Pq/Pp). hr=none. 5 rounds, urand/zero pairs.
 Boards: 52, 61, 9D, C3 (bus 43 skipped). 600 rows, all with reset_ok, all pools empty at the end.
-Claim rule (the same as q6_tradeoff.py): the same sign on all boards and more than 1 %.
-Script: `python analysis/q7_clocklever.py` (`LM_DATA=/scratch/$USER/b200pl/data`).
+Claim rule (the same as schedule_shared_pools.py): the same sign on all boards and more than 1 %.
+Script: `python analysis/schedule_light_corunner.py` (`LM_DATA=/scratch/$USER/b200pl/data`).
 
 ## Findings
 
@@ -46,8 +46,8 @@ Script: `python analysis/q7_clocklever.py` (`LM_DATA=/scratch/$USER/b200pl/data`
    - FFMA: measured +7.9 ms (O1) and +27.5 ms (O4), the model gives +8.2 and +27.9 ms. It agrees within 0.6 ms.
    - Copy: measured +4.5 ms (O1) and +17.0 ms (O4), the model gives +2.0 and +6.5 ms. The effective s is about 0.42-0.48, not 0.19.
    - Chase: measured +21.5 ms, the model gives +17.1 ms. The effective s is about 0.74, not 0.60.
-   - Thus, the s model is correct for FFMA. It is too low for copy and chase in this kernel (quota phases of lq, right after a burst).
-     The s values came from lm (time windows). I did not find the cause of the difference. This is why the order gain (finding 3) is small.
+   - Thus, the s model is correct for FFMA. It is too low for copy and chase in this kernel (quota phases of the schedule kernel, right after a burst).
+     The s values came from the burst kernel (time windows). I did not find the cause of the difference. This is why the order gain (finding 3) is small.
 
 7. **n = 96 is better than n = 112 (set qn, job 24803, user request).** Boards 1B, 52, 61, 9D (C3 was not allocated). Ap-X and S112-X were in the same job.
    - S96-P: +9.2 % with urand, -1.2 % with zero. Cap-attributable part +10.6 % [+10.5, +10.9]. Claimable.

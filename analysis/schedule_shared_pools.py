@@ -1,4 +1,4 @@
-"""Scheduling trade-off (follow-up to G4), build/lq, sets qd and qt (job in lmdata.JOBS).
+"""Scheduling trade-off (follow-up to G4), build/schedule, sets qd and qt (job in lmdata.JOBS).
 qd: copy work fixed (15 chunks of CQ/15 per SM); knob = what sits between chunks. Extra copy time per chunk vs C1 (one long copy).
 qt: same pooled work (G4 totals); knob = schedule. Speed-up vs A per data fill; cap-attributable = urand gain / zero gain.
 Time per arm = last SM to finish. Medians per board over rounds; cells are median [min, max] over boards."""
