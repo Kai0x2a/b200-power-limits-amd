@@ -1,11 +1,8 @@
 # Plan: cross-domain throttle experiment (set `cdx`)
 
-This is the plan as approved and run (branch `xdomain`). On branch `clock-domains` the files have new names:
-`analysis/cdx_domains.py` -> `analysis/cross_domain_throttle.py`, `analysis/cdx_smoke.py` -> `analysis/cross_domain_checks.py`,
-`results/cdx_domains.md` -> `results/cross_domain_throttle.md`. The data is not in git; `data/clock_domains/README.md` tells how to make it.
+This is the plan as approved and run. The data is not in git; `data/clock_domains/README.md` tells how to make it.
 
 Status: done. Smoke job 24789, main job 24792 (4 boards). Results: `results/cross_domain_throttle.md`.
-Do not submit a GPU job before the user approves the GPU budget. Record each job in `BUDGET.md`.
 
 ## 1. Question
 

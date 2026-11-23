@@ -140,7 +140,7 @@ inline Dev init_dev() {
   CU(cuDeviceGet(&D.cu, 0)); CU(cuDeviceGetDevResource(D.cu, &D.full, CU_DEV_RESOURCE_TYPE_SM));
   fprintf(stderr, "# %s SMs=%d bus=%s\n", p.name, D.nsm, D.bus);
   // 8 clock domains (MMA SMs slow their whole domain). Two map variants, measured per board in job 24646 (analysis/clock_domains.py):
-  //   A (boards 9D, C3): the original map from job 21958.  B (boards 1B, 52, 61, D1, DF): SMs 144-145 in D3, 146-147 in D4.
+  //   A (boards 9D, C3).  B (boards 1B, 52, 61, D1, DF): SMs 144-145 in D3, 146-147 in D4.
   // The table is chosen by PCI bus; an unknown bus is an error (no default). Jobs before set cdx used A on every board.
   static const std::vector<std::vector<int>> DOMS_A = {
     {0, 1, 16, 17, 32, 33, 48, 49, 64, 65, 142, 143, 144, 145, 146, 147},
