@@ -1,9 +1,8 @@
 # Ridge analysis: the baseline kernel was issuer-bound (short history)
 
 The ridge results now come from `kernel/ridge/ridge.cu`, arm `opt` (`results/ridge.md`). This note keeps what the earlier
-work found about the first kernel. The code and the full results of that work are not in this branch. They are on the
-branch `ridge-point-fix`, up to commit 439c4d8, and the set and job names below refer to that branch. The rows of those
-jobs are not published (not on that branch either), so the numbers in this note cannot be checked from the repository.
+work found about the first kernel. The code, the harness sets and the rows of that work are not in this repository, so
+the set and job names below cannot be looked up and the numbers in this note cannot be checked from the repository.
 
 ## The baseline kernel (`kernel/ix/ix.cu`, base loop; removed)
 
