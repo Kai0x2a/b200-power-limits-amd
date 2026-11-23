@@ -7,8 +7,8 @@ import glob, json, os, re, statistics as st
 from lmdata import DIRS, ROOT, h2, table
 
 NOTE = ('The node has 8 B200s. The GPU on PCI bus 43 (00000000:43:00.0) is broken and ran no test, so the map covers the other 7 '
-        'boards. Job 21958 did not record its bus; its map is variant A, so it ran on 9D or C3.')
-JOBS = os.environ.get('JOB_DOM', '21958,24640').split(',')
+        'boards.')
+JOBS = os.environ.get('JOB_DOM', '24646').split(',')
 
 
 def cap_doms(v='A'):

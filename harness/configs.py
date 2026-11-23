@@ -114,14 +114,6 @@ def e1s(seed):
     return rounds([PAIR(f'name=e1s n={n} T=1200 pat=G50,H1200,G500 gap=sparse') for n in (104, 112, 120, 136, 148)], 3, seed)
 
 
-
-# dom: clock-domain map for build/smclock. MMA (zero data) on one SM at a time; the analysis finds the idle SMs that slow down.
-# The 19 SMs are one SM of each cluster group that the startup cluster probe finds. Order is fixed (no seed).
-def dom(seed):
-    sms = (0, 2, 4, 6, 8, 10, 12, 14, 64, 122, 124, 126, 128, 130, 132, 134, 142, 144, 146)
-    return ['pat=idle dur_s=1.5'] + [f'pat=one:{sm} data=zero dur_s=1.5 name=dom' for sm in sms]
-
-
 # dom2: every even SM (one per 2-SM pair), so no SM list taken from one board's map; run on every board (ranks 0-7).
 def dom2(seed):
     sms = range(0, 148, 2)
@@ -430,7 +422,7 @@ def below_rrzb(seed): return [l for l in _rrz('below_rrz', '')][::-1]
 
 
 SETS = {'p1': (p1, 10), 'p2': (p2, 20), 'p3': (p3, 30), 'l1': (l1, 40), 'l3': (l3, 50),
-        'rul': (rul, 70), 'wa': (wa, 80), 'wb': (wb, 90), 'e1s': (e1s, 100), 'dom': (dom, 0), 'dom2': (dom2, 0),
+        'rul': (rul, 70), 'wa': (wa, 80), 'wb': (wb, 90), 'e1s': (e1s, 100), 'dom2': (dom2, 0),
         'domx': (domx, 0), 'cdx': (cdx, 260), 'cds': (cds, 270),
         'ridge_smoke': (ridge_smoke, 450), 'ridge_arms': (ridge_arms, 470), 'ridge_loop': (ridge_loop, 480),
         'ridge_high': (ridge_high, 490), 'below_smoke': (below_smoke, 500), 'below_n': (below_n, 510),

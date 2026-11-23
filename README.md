@@ -75,5 +75,5 @@ Before each launch, the GPU is idle for 2 s. If 0x4 is set before the launch sta
 - The 148 SMs are in 8 clock domains of 12 to 20 SMs. MMA on one SM decreases the clock of every SM in its domain (to about 1845 MHz) and of no other SM (about 1965 MHz).
 - The map has two variants: boards `9D`, `C3` (A) and `1B`, `52`, `61`, `D1`, `DF` (B). They differ only in SMs 144-147. `kernel/cap.cuh` selects the map from the PCI bus.
 - The node has 8 B200s. The GPU on PCI bus 43 (`00000000:43:00.0`) is broken (all jobs set `SKIP_BUS=00000000:43`), so it has no map. Other boards can have another map; `cap.cuh` stops on an unknown bus.
-- Results: `results/clock_domains.md` (one SM at a time, jobs 21958, 24640, 24641, 24646) and `results/cross_domain_throttle.md` (whole domains, job 24792). Plan: `plans/cross_domain_throttle.md`.
+- Results: `results/clock_domains.md` (one SM at a time, job 24646, all 7 boards) and `results/cross_domain_throttle.md` (whole domains, job 24792). Plan: `plans/cross_domain_throttle.md`.
 - The data is not in git. `data/clock_domains/README.md` tells how to make it with the harness (sets `dom`, `domx`, `cdx`) and how to run the three scripts.
