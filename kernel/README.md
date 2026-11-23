@@ -93,3 +93,12 @@ This kernel is for question 4 only (`results/ridge.md`). It is not `lm.cu`, and 
   config parser from `cap.cuh`, without the clock-domain map, so the kernel runs on any B200.
 - The rate is sensitive to small changes in the MMA and producer loops. After a change to `ptx.cuh` or `ridge.cu`, compare
   the SASS of `ridge_kernel` (`cuobjdump -sass build/ridge/ridge`) with the SASS before the change.
+- `ridge/below.cu` (`build/ridge_below/below`) is a copy of `ridge.cu` for `results/ridge_below.md`. It adds producer
+  variants (`pv=`: the stop test once per 16 tiles, two 8 KB TMA boxes, a 1-D bulk copy, at most 6 / 3 / 1 loads in flight)
+  and heater blocks (`h=`, `hdata=`: extra CTAs that run the MMA-only loop with no HBM loads, to lower the clock with the
+  power cap). It builds only the arms naive and opt. `harness/run.sh` runs the `belowb*` sets with it.
+- `ridge/bx_<tag>.cu` (`build/ridge_bx/<tag>`) are copies of `below.cu` for phase C of `results/ridge_below.md`:
+  `ring` (ring size `s=`), `ts` (per-tile timestamps `ts=`), `box` (box size `box=`, L2 prefetch `pf=`, multicast `mc=`) and
+  `mp` (producer threads `np=`, CTAs per SM `cps=`, slots `ns=`). `harness/run.sh` runs the set `bx<tag>_*` with
+  `build/ridge_bx/<tag>` and the A/B reference sets `bx*_ref*` with `build/ridge_below/below`. `make below` builds all of
+  them. At their default settings their SASS must match `below.cu` (see each `results/ridge_below_<tag>.md`).

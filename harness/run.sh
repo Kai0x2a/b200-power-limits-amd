@@ -16,7 +16,9 @@ for s in "$@"; do
   SP=""; if [ "$s" = wa ]; then $PY -I harness/nvml.py sample 900 "$LM_OUT/inst_${J}_r$R.csv" & SP=$!; fi
   echo "set $s start $(date +%T)"
   BIN=./build/lm; case "$s" in dom*) BIN=./build/smclock;;    # the clock-domain kernel
-    ridge_*) BIN=./build/ridge/ridge;; esac                  # the ridge-point kernel
+    ridge_*|below_*) BIN=./build/ridge/ridge;;              # the ridge-point kernel (below_*: results/ridge_below.md)
+    belowb*|bx*_ref*) BIN=./build/ridge_below/below;;       # kernel/ridge/below.cu (phase B; bx*_ref*: A/B reference rows)
+    bx*) t=${s#bx}; BIN=./build/ridge_bx/${t%%_*};; esac    # phase C: set bx<tag>_* runs build/ridge_bx/<tag>
   LM_TAG=${s}_r$R $BIN < "$c" > "$out.jsonl" 2> "$out.err"
   echo "set $s exit $? end $(date +%T) rows $(wc -l < "$out.jsonl")"
   [ -n "$SP" ] && kill $SP
