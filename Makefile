@@ -12,7 +12,7 @@ build/smclock: kernel/smclock.cu kernel/ptx.cuh
 	@mkdir -p build
 	$(NVCC) -Ikernel $(ARCH) -O3 -std=c++17 -lineinfo -o $@ kernel/smclock.cu $(LIBS)
 
-build/ridge/ridge: kernel/ridge/ridge.cu kernel/ridge/cap.cuh kernel/ridge/ptx.cuh
+build/ridge/ridge: kernel/ridge/ridge.cu kernel/ridge/host.cuh kernel/ptx.cuh
 	@mkdir -p build/ridge
 	$(NVCC) -Ikernel/ridge $(ARCH) -O3 -std=c++17 -lineinfo -o $@ kernel/ridge/ridge.cu $(LIBS)
 

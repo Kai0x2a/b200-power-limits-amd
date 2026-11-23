@@ -1,6 +1,8 @@
 build/
 cfg/
 data/*
-!data/ridge/
+!data/clock_domains/
+data/clock_domains/*
+!data/clock_domains/README.md
 logs/
 __pycache__/

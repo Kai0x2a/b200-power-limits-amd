@@ -42,8 +42,8 @@
 #include <string>
 #include <thread>
 #include <vector>
-#include "ptx.cuh"   // kernel/ridge/ptx.cuh (mbarrier, TMA, tcgen05 wrappers)
-#include "cap.cuh"   // kernel/ridge/cap.cuh (NVML sampler, config parser, device init)
+#include "../ptx.cuh"   // kernel/ptx.cuh (mbarrier, TMA, tcgen05 wrappers)
+#include "host.cuh"   // kernel/ridge/host.cuh (NVML sampler, device init, config parser)
 
 constexpr int S = 12;                       // ring slots (12 x 16 KB + 32 KB B = 224 KB)
 constexpr int TILE = 16384;                 // A tile bytes: 128 rows x 128 B

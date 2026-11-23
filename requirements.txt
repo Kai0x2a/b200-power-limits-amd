@@ -1,7 +1,6 @@
 # Python packages. Install: python3 -m pip install -r requirements.txt
 #
-# Analysis (analysis/*.py). With these versions (Python 3.12.3), ridge.py gives the stored outputs in results/ridge.md
-# and ridge_figs.py gives the PNG files in results/fig/ridge/ byte for byte. Other versions are not tested.
+# Analysis (analysis/*.py). Tested with Python 3.12.3 and these versions.
 numpy==2.5.5
 matplotlib==3.11.2
 #

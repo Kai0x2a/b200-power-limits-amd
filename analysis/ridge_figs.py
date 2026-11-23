@@ -1,9 +1,7 @@
 """Figures of the ridge-point study (results/ridge.md): kernel/ridge/ridge.cu, arm opt, n = 148, sets ridge_arms and
 ridge_high. Values come from ridge.curve() (per board: median over rounds; plots: median and [min, max] over boards).
 Usage (from analysis/):
-  python3 ridge_figs.py                  the study data (data/ridge/) -> results/fig/ridge/*.png
-  python3 ridge_figs.py --yours <dir>    also plot your random-data rows from <dir> (sets ridge_arms and ridge_high,
-                                        any job id) -> <dir>/fig/*.png"""
+  python3 ridge_figs.py [--out <dir>]    the rows in LM_DATA (as in ridge.py) -> <dir>/*.png (default results/fig/ridge/)"""
 import os, sys
 import numpy as np
 import matplotlib
@@ -11,8 +9,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import ridge
 
-YOURS = sys.argv[sys.argv.index('--yours') + 1] if '--yours' in sys.argv else None
-OUT = os.path.join(YOURS, 'fig') if YOURS else os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'results', 'fig', 'ridge')
+OUT = sys.argv[sys.argv.index('--out') + 1] if '--out' in sys.argv else os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'results', 'fig', 'ridge')
 os.makedirs(OUT, exist_ok=True)
 
 SURF, INK, INK2, GRID = '#fcfcfb', '#0b0b0b', '#52514e', '#e4e3df'
@@ -78,15 +75,6 @@ def ridge_star(D):
             f'same kernel. Ridge at I = {D["P"] / D["BW"]:.0f}.')
 
 
-def yours(ax, f):
-    """With --yours: your random-data medians (over your boards) on the same axes."""
-    if not YOURS: return
-    Y = ridge_data([YOURS], '*')
-    if not len(Y['I']): return
-    ax.plot(Y['I'], Y['urand', f][:, 0], color=ORANGE, lw=0, marker='D', ms=5, label='random data, your runs')
-    if not np.isnan(Y['urand', f, 'inf'][0]): ax.plot([INF_X], [Y['urand', f, 'inf'][0]], color=ORANGE, lw=0, marker='D', ms=5)
-
-
 def errline(ax, x, M, xi, mi, **kw):
     """Median line with a range bar per point over the finite I, plus the I = inf point (not joined)."""
     ax.errorbar(x, M[:, 0], yerr=[M[:, 0] - M[:, 1], M[:, 2] - M[:, 0]], elinewidth=1, capsize=0, **kw)
@@ -105,7 +93,7 @@ def fig_roofline(logy):
     ax.axvline(ridge_I, color=INK2, lw=0.9, ls=(0, (1, 2)), label=f'ridge point (I = {ridge_I:.0f})')
     errline(ax, I, D['zero', 'A_main'], INF_X, D['zero', 'A_main', 'inf'], color=INK2, lw=1.2, ls=(0, (3, 2)), marker='o', ms=5, mfc=SURF, mew=1.2, label='zero data')
     errline(ax, I, D['urand', 'A_main'], INF_X, D['urand', 'A_main', 'inf'], color=BLUE, lw=1.8, marker='o', ms=5, label='random data (cap)')
-    yours(ax, 'A_main'); ridge_x(ax)
+    ridge_x(ax)
     if logy:
         ax.set_yscale('log', base=2); ax.set_ylim(500, 2900)
         ax.set_yticks([500, 750, 1000, 1500, 2000]); ax.set_yticklabels(['500', '750', '1000', '1500', '2000'])
@@ -147,7 +135,7 @@ def fig_roof_share():
     errline(ax, I, D['zero', 'share'], INF_X, D['zero', 'share', 'inf'], color=INK2, lw=1.2, ls=(0, (3, 2)), marker='o', ms=5, mfc=SURF, mew=1.2, label='zero data')
     errline(ax, I, D['urand', 'share'], INF_X, D['urand', 'share', 'inf'], color=BLUE, lw=1.8, marker='o', ms=5, label='random data (cap)')
     ax.axvline(ridge_I, color=INK2, lw=0.9, ls=(0, (1, 2)), label=f'ridge point (I = {ridge_I:.0f})')
-    yours(ax, 'share'); ridge_x(ax); ax.set_ylim(40, 104); ax.set_ylabel('share of the measured roofline (%)'); legend(ax)
+    ridge_x(ax); ax.set_ylim(40, 104); ax.set_ylabel('share of the measured roofline (%)'); legend(ax)
     save(fig, f'share_of_roofline.png', 'The share of the roofline that the kernel gets at each arithmetic intensity.', [ridge_star(D)])
 
 
@@ -176,7 +164,7 @@ def fig_power():
     errline(ax, I, D['urand', 'P_W'], INF_X, D['urand', 'P_W', 'inf'], color=BLUE, lw=1.8, marker='o', ms=5, label='random data')
     errline(ax, I, D['zero', 'P_W'], INF_X, D['zero', 'P_W', 'inf'], color=INK2, lw=1.2, ls=(0, (3, 2)), marker='o', ms=5, mfc=SURF, mew=1.2, label='zero data')
     ax.axvline(ridge_I, color=INK2, lw=0.9, ls=(0, (1, 2)), label=f'ridge point (I = {ridge_I:.0f})')
-    yours(ax, 'P_W'); ridge_x(ax); ax.set_ylim(0, 1150); ax.set_ylabel('board power (W)'); legend(ax)
+    ridge_x(ax); ax.set_ylim(0, 1150); ax.set_ylabel('board power (W)'); legend(ax)
     save(fig, f'power_vs_intensity.png', 'Board power at each arithmetic intensity, with random data and with zero data.')
 
 

@@ -14,8 +14,8 @@ DIRS = os.environ.get('LM_DATA', os.path.join(ROOT, 'data')).split(':')
 FL_B = 64 * 2 * 128 * 256 * 16          # FLOP per MMA batch (64 x M128 N256 K16)
 
 # Jobs that produced results/. Override with JOB_<SET>=<id>.
-JOBS = dict(p1='24316', p2='24317', p3='24317', l1='24360', l3='24360', rul='24580', wa='24580', wb='24580', e1s='24604',
-            ridge_smoke='25044', ridge_arms='25045', ridge_loop='25045', ridge_high='25049')
+JOBS = dict(p1='24316', p2='24317', p3='24317', l1='24360', l3='24360', rul='24580', wa='24580', wb='24580', e1s='24604')
+JOBS.update(cdx='24792', cds='24789')   # cross-domain throttle (results/cross_domain_throttle.md)
 def job(kind): return os.environ.get(f'JOB_{kind.upper()}', JOBS[kind])
 
 

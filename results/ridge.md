@@ -7,8 +7,8 @@ farther below its theoretical maximum than the speed at other I? (Question 4 in 
 - Kernel: `kernel/ridge/ridge.cu` (see `kernel/README.md`). The opt arm (K + L + C2) is the main kernel. The naive arm
   (a simple issue loop) is a reference and gives the anchors.
 - Script: `analysis/ridge.py` (tables, full outputs at the end) and `analysis/ridge_figs.py` (figures in `fig/ridge/`).
-- Data: `data/ridge/` (rows and config files of jobs 25044, 25045, 25049). Sets: ridge_smoke (job 25044), ridge_arms and
-  ridge_loop (job 25045), ridge_high (job 25049). `data/ridge/check_25051/`: the reproduction check (see below).
+- Harness: sets ridge_smoke, ridge_arms, ridge_loop, ridge_high (`harness/configs.py`). Our jobs: ridge_smoke 25044,
+  ridge_arms and ridge_loop 25045, ridge_high 25049.
 - History of the first kernel of this study (removed): `results/ridge_baseline.md`.
 
 ## Test conditions
@@ -29,7 +29,7 @@ I = tensor FLOP per HBM byte. The anchors are measured on the same kernel with z
 I = 0 (TMA only), P = the TFLOP/s at I = inf (MMA only, no HBM loads). R = min(I BW, P) is the measured roofline.
 Each table cell is the median over the 3 boards [min, max], and each board value is the median over its 2 rounds.
 
-The study jobs did not record the driver version. The check job 25051 (below) ran on the same node and recorded driver
+The study jobs did not record the driver version. A later job on the same node and boards (25051) recorded driver
 620.70.06. I did not measure if a different driver changes the results.
 
 ## What the columns measure
@@ -72,31 +72,15 @@ Set times in our jobs: ridge_smoke 2.8 min, ridge_arms 12.7 min, ridge_loop 7.1 
 on all GPUs at the same time). If a GPU is defective, set `SKIP_BUS=<pci bus id>`. `make cfg` writes ranks 0-3 only, so
 use at most 4 GPUs (with more, `run.sh` stops at the ranks with no config file).
 
-The tables and the figures of this file (study data in `data/ridge/`):
+The tables and the figures of this file, from the rows in your data directory:
 
 ```
 cd analysis
-python3 ridge.py smoke | arms | high | curve
-python3 ridge_figs.py
+LM_DATA=<your data dir> python3 ridge.py smoke | arms | high | curve
+LM_DATA=<your data dir> python3 ridge_figs.py --out <dir>
 ```
 
-## Compare your runs with our numbers
-
-```
-cd analysis
-python3 ridge.py compare <your data dir>              # arms naive and opt; add --all for all arms
-python3 ridge_figs.py --yours <your data dir>         # our figures with your points; writes <your data dir>/fig/
-```
-
-`compare` reads each ridge_* set in your directory (any job id) and puts your values next to ours for each row key
-(arm, I, data, noload, n): the rate, the SM clock, the power and the share of R (your R from your anchors).
-`diff` = your median / our median - 1. `in` = yes if your median rate is inside our range over the 3 boards.
-Our range comes from only 3 boards in one node, so a value outside it is not necessarily an error.
-Check (job 25051, 2026-11-22): set ridge_smoke, built and run from this branch on the same 3 boards, against job 25044.
-All 22 row keys are within 0.2 % of our rate. 21 of 22 are inside our range. The key naive, I = 320, urand is at the
-lower edge of our range (0.0003 % below our lowest board; 0.08 % below our median). The rows and config files of this
-job are in `data/ridge/check_25051/` (`gpus.csv` = the bus, driver and power limit of each GPU, from the job log).
-To repeat the check: `python3 ridge.py compare ../data/ridge/check_25051`.
+The scripts read all job ids in the directory. To read one job only, set `JOB_<SET>=<id>` (for example `JOB_RIDGE_ARMS=12345`).
 
 Things that possibly change the results: the power limit (`nvidia-smi -q -d POWER`), the board temperature, the cooling,
 a power profile or power smoothing, and other work on the same node.
@@ -156,8 +140,8 @@ of `P_W` (see "What the columns measure"); the 1 s NVML average was 994-1002 W i
 
 Boards 52, 61, 9D, 2 rounds, no hang. I = inf = MMA only on a resident A tile in shared memory, no HBM loads (a measured
 row, not a model). opt with K needed k = I / 64 = 10, 16, 24, 32 MMAs per tile: four new kernel instances for each of
-the 4 K arms (16 in all). The other 43 functions of the binary (36 `ridge_kernel` instances, `fill_kernel` and 6 `cap`
-helpers) have the same SASS as before this change.
+the 4 K arms (16 in all). The other 37 kernels of the binary (36 `ridge_kernel` instances and `fill_kernel`) have
+the same SASS as before this change.
 
 | I | 512 | 640 | 768 | 1024 | 1536 | 2048 | inf |
 |---|---|---|---|---|---|---|---|
@@ -621,7 +605,7 @@ helpers) have the same SASS as before this change.
 | power W, zero | 974.1 [959.5, 981.1] | 905.2 [875.3, 912.7] | 840.2 [839.2, 845.7] | 804.6 [792.7, 805.8] | 738.9 [737.9, 748.1] | 705.5 [696.8, 708.0] | 575.3 [569.9, 590.8] |
 | share4, zero | 0.0 [0.0, 0.0] | 0.0 [0.0, 0.0] | 0.0 [0.0, 0.0] | 0.0 [0.0, 0.0] | 0.0 [0.0, 0.0] | 0.0 [0.0, 0.0] | 0.0 [0.0, 0.0] |
 
-# Script output: python3 ridge.py curve (jobs 25045 + 25049; the data of the blog ridge figures)
+# Script output: python3 ridge.py curve (jobs 25045 + 25049; the data of the figures)
 
 # Ridge curve: opt, n = 148 (ridge_arms: I = 128-512, ridge_high: I = 640-2048, inf)
 

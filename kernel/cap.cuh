@@ -132,15 +132,17 @@ struct Nvml {
 };
 
 // ---------------- device / domains / green contexts
-struct Dev { int nsm = 0; char bus[64]; nvmlDevice_t nd; CUdevice cu; CUdevResource full; std::vector<int> dom_of; };
+struct Dev { int nsm = 0; char bus[64]; nvmlDevice_t nd; CUdevice cu; CUdevResource full; std::vector<int> dom_of; std::vector<std::vector<int>> doms; char variant = 0; };
 inline Dev init_dev() {
   Dev D; CK(cudaSetDevice(0)); CK(cudaSetDeviceFlags(cudaDeviceMapHost)); CK(cudaFree(0));
   cudaDeviceProp p; CK(cudaGetDeviceProperties(&p, 0)); D.nsm = p.multiProcessorCount;
   CK(cudaDeviceGetPCIBusId(D.bus, sizeof D.bus, 0)); NK(nvmlInit_v2()); NK(nvmlDeviceGetHandleByPciBusId_v2(D.bus, &D.nd));
   CU(cuDeviceGet(&D.cu, 0)); CU(cuDeviceGetDevResource(D.cu, &D.full, CU_DEV_RESOURCE_TYPE_SM));
   fprintf(stderr, "# %s SMs=%d bus=%s\n", p.name, D.nsm, D.bus);
-  // 8 clock domains measured in study/smclock (job 21958); MMA SMs slow their whole domain.
-  static const std::vector<std::vector<int>> DOMS = {
+  // 8 clock domains (MMA SMs slow their whole domain). Two map variants, measured per board in job 24646 (analysis/clock_domains.py):
+  //   A (boards 9D, C3): the original map from job 21958.  B (boards 1B, 52, 61, D1, DF): SMs 144-145 in D3, 146-147 in D4.
+  // The table is chosen by PCI bus; an unknown bus is an error (no default). Jobs before set cdx used A on every board.
+  static const std::vector<std::vector<int>> DOMS_A = {
     {0, 1, 16, 17, 32, 33, 48, 49, 64, 65, 142, 143, 144, 145, 146, 147},
     {2, 3, 18, 19, 34, 35, 50, 51, 66, 67, 80, 81, 94, 95, 108, 109, 122, 123},
     {4, 5, 20, 21, 36, 37, 52, 53, 68, 69, 82, 83, 96, 97, 110, 111, 124, 125},
@@ -149,7 +151,26 @@ inline Dev init_dev() {
     {10, 11, 26, 27, 42, 43, 58, 59, 74, 75, 88, 89, 102, 103, 116, 117, 130, 131, 136, 137},
     {12, 13, 28, 29, 44, 45, 60, 61, 76, 77, 90, 91, 104, 105, 118, 119, 132, 133, 138, 139},
     {14, 15, 30, 31, 46, 47, 62, 63, 78, 79, 92, 93, 106, 107, 120, 121, 134, 135, 140, 141}};
-  D.dom_of.assign(256, -1); for (size_t d = 0; d < DOMS.size(); d++) for (int x : DOMS[d]) D.dom_of[x] = (int)d;
+  static const std::vector<std::vector<int>> DOMS_B = {
+    {0, 1, 16, 17, 32, 33, 48, 49, 64, 65, 142, 143},
+    {2, 3, 18, 19, 34, 35, 50, 51, 66, 67, 80, 81, 94, 95, 108, 109, 122, 123},
+    {4, 5, 20, 21, 36, 37, 52, 53, 68, 69, 82, 83, 96, 97, 110, 111, 124, 125},
+    {6, 7, 22, 23, 38, 39, 54, 55, 70, 71, 84, 85, 98, 99, 112, 113, 126, 127, 144, 145},
+    {8, 9, 24, 25, 40, 41, 56, 57, 72, 73, 86, 87, 100, 101, 114, 115, 128, 129, 146, 147},
+    {10, 11, 26, 27, 42, 43, 58, 59, 74, 75, 88, 89, 102, 103, 116, 117, 130, 131, 136, 137},
+    {12, 13, 28, 29, 44, 45, 60, 61, 76, 77, 90, 91, 104, 105, 118, 119, 132, 133, 138, 139},
+    {14, 15, 30, 31, 46, 47, 62, 63, 78, 79, 92, 93, 106, 107, 120, 121, 134, 135, 140, 141}};
+  {
+    // bus string looks like 0000:1B:00.0; the board id is the 2 hex digits after the first ':'
+    std::string b(D.bus); const size_t c = b.find(':'); std::string id = c == std::string::npos ? "" : b.substr(c + 1, 2);
+    for (auto& ch : id) ch = (char)toupper(ch);
+    static const std::set<std::string> VA = {"9D", "C3"}, VB = {"1B", "52", "61", "D1", "DF"};
+    if (VA.count(id)) D.variant = 'A'; else if (VB.count(id)) D.variant = 'B';
+    else { fprintf(stderr, "unknown board bus=%s: no clock-domain map (add it to DOMS_A/DOMS_B in cap.cuh)\n", D.bus); exit(1); }
+  }
+  D.doms = D.variant == 'A' ? DOMS_A : DOMS_B;
+  D.dom_of.assign(256, -1); for (size_t d = 0; d < D.doms.size(); d++) for (int x : D.doms[d]) D.dom_of[x] = (int)d;
+  fprintf(stderr, "# clock-domain map variant %c\n", D.variant);
   return D;
 }
 // Partition A = `want` SMs (rounded by the driver to its granularity), B = the rest. nA==nsm -> no B.

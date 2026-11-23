@@ -120,6 +120,34 @@ def dom(seed):
     return ['pat=idle dur_s=1.5'] + [f'pat=one:{sm} data=zero dur_s=1.5 name=dom' for sm in sms]
 
 
+# dom2: every even SM (one per 2-SM pair), so no SM list taken from one board's map; run on every board (ranks 0-7).
+def dom2(seed):
+    sms = range(0, 148, 2)
+    return ['pat=idle dur_s=1.5'] + [f'pat=one:{sm} data=zero dur_s=1.5 name=dom' for sm in sms]
+
+def domx(seed):   # map check before cdx: variant A -> SM 144 and 146 both slow D0; variant B -> 144 slows D3, 146 slows D4
+    return ['pat=idle dur_s=1.5'] + [f'pat=one:{sm} data=zero dur_s=1.5 name=dom' for sm in (144, 146)]
+
+
+# cdx: cross-domain throttle (plans/cross_domain_throttle.md). MMA (M phase) on all SMs of some clock domains, FFMA ruler on every
+# SM (gap=dense). Does the cap clock cut reach the light domains? Light domains in the main arms are only D1, D2, D5, D6, D7
+# (same SMs on map variants A and B). n=148: full grid, no green-context partition. Each arm is a urand / zero pair.
+# Predictions (approved 2026-11-21; a reference only, they must not steer the analysis):
+#   P1 start dip (0-1 ms): k = dL/dH near 0 (|k| < 0.3, or |dL| < 20 MHz where |dH| >= 40 MHz): the dip stays in the MMA domains.
+#   P2 fast plateau (2-10 ms) and sustained (40-1200 ms): light domains also decrease; c_L(urand) - c_H(urand) < 20 MHz
+#      (one clock ceiling for the full chip).
+#   P3 L4 (72 SMs, no cap): dL < 10 MHz in all windows.
+#   P4 after the M phase: light domains recover at the same time as the MMA domains (differ by less than one post window).
+CDX_ARMS = {'L0': 'mdom=0.1.2.3.4.5.6.7', 'L1': 'mdom=0.2.3.4.5.6.7', 'L2a': 'mdom=0.3.4.5.6.7', 'L2b': 'mdom=0.1.2.3.4.7',
+            'L2c': 'mdom=0.2.3.4.5.6', 'L3': 'mdom=0.3.4.6.7', 'L4': 'mdom=0.3.4.7', 'S112': 'mk=112', 'B0': 'mdom=0'}
+CDX_BASE = 'gap=dense n=148'
+def cdx(seed):
+    pre = [f'name=cdx arm=idle pat=G1500 {CDX_BASE} data=urand', f'name=cdx arm=H100 pat=H100,G300 {CDX_BASE} data=urand']
+    return pre + rounds([PAIR(f'name=cdx arm={a} {m} pat=G50,M1200,G300 {CDX_BASE}') for a, m in CDX_ARMS.items()], 3, seed)
+def cds(seed):   # smoke: 1 round, urand only, short M phase
+    return rounds([f'name=cds arm={a} {CDX_ARMS[a]} pat=G50,M200,G300 {CDX_BASE} data=urand' for a in ('L0', 'L2a', 'S112')], 1, seed)
+
+
 # Ridge point: the power cap at the ridge point (results/ridge.md). The ridge_* sets run build/ridge/ridge
 # (kernel/ridge/ridge.cu). Arms: naive (a simple MMA issue loop) and opt (the fast loop; the main arm). The other
 # arms are the single parts of opt: K, L, C2 and their pairs. dur_s = run length, win_a..win_b = the measured part.
@@ -149,13 +177,14 @@ def ridge_high(seed):   # above the ridge: opt at I = 512-2048 and inf (urand/ze
 
 
 SETS = {'p1': (p1, 10), 'p2': (p2, 20), 'p3': (p3, 30), 'l1': (l1, 40), 'l3': (l3, 50),
-        'rul': (rul, 70), 'wa': (wa, 80), 'wb': (wb, 90), 'e1s': (e1s, 100), 'dom': (dom, 0),
+        'rul': (rul, 70), 'wa': (wa, 80), 'wb': (wb, 90), 'e1s': (e1s, 100), 'dom': (dom, 0), 'dom2': (dom2, 0),
+        'domx': (domx, 0), 'cdx': (cdx, 260), 'cds': (cds, 270),
         'ridge_smoke': (ridge_smoke, 450), 'ridge_arms': (ridge_arms, 470), 'ridge_loop': (ridge_loop, 480),
         'ridge_high': (ridge_high, 490)}
 
 if __name__ == '__main__':
     os.makedirs(D, exist_ok=True)
     for name, (fn, s0) in SETS.items():
-        for r in range(4):
+        for r in range(8 if name.startswith(('dom', 'cd')) else 4):
             open(f'{D}/{name}_r{r}.txt', 'w').write('\n'.join(fn(s0 + r)) + '\n')
         print(f'{name:11s} {sum(1 for _ in open(f"{D}/{name}_r0.txt")):4d} launches per GPU')
