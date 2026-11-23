@@ -13,11 +13,13 @@ All work is synthetic. One persistent kernel does a schedule of phases and recor
 | `kernel/README.md` | How the experiments make a burst, where the clock probe is, and how we get the numbers. |
 | `kernel/lm.cu` | The pattern player. Warp 0 issues MMA, warp 1 records the clock, warps 2-7 do light work. |
 | `kernel/smclock.cu` | The clock-domain test. It runs MMA on one SM and records the clock of each SM. |
+| `kernel/ridge/` | The ridge-point kernel (`ridge.cu`). It streams tiles from HBM to the tensor cores at a set arithmetic intensity. |
 | `harness/configs.py` | The config sets. The seeds give the same configs as the jobs in `results/`. |
 | `harness/job.sh`, `harness/run.sh` | The Slurm entry and the per-GPU runner. |
 | `harness/nvml.py` | An NVML dump and an instant-power sampler. |
 | `analysis/` | One script for each experiment group. `lmdata.py` holds the loader. |
 | `results/` | The output of each script on the study data. |
+| `data/ridge/` | The rows of the ridge-point jobs (small). The data of the other experiments is not in this repository. |
 
 ## Build and run
 
@@ -61,6 +63,7 @@ Before each launch, the GPU is idle for 2 s. If 0x4 is set before the launch sta
 | `thresholds_by_sm_count.py` | The burst power for each SM count, and the limits that act at each SM count. |
 | `duty_cycle.py` ★ | The cost of the same 10 % duty cycle at four burst lengths. |
 | `probe_overhead.py` ★ | The effect of the clock-probe warp on the results. |
+| `ridge.py` | The speed, SM clock and power against the arithmetic intensity, at and near the ridge point (`results/ridge.md`). `ridge.py compare <dir>` compares your runs with our numbers. |
 | `clock_domains.py` ★ | The 8 groups of SMs that share one clock (the clock domains). |
 
 ★ These experiments are not in the four questions above. The medium-MMA background table in `heavy_after_burst.py` and the 0x4 columns of `limits_single_burst.py` and `thresholds_by_sm_count.py` also give results outside the four questions.

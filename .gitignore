@@ -1,5 +1,6 @@
 build/
 cfg/
-data/
+data/*
+!data/ridge/
 logs/
 __pycache__/

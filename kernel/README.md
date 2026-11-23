@@ -59,3 +59,17 @@ The record times are different on each SM, thus the host puts each interval in a
 - The host writes one JSON row for each launch: the config, the phase times, the batch and work counts, the energy-counter power, and the NVML samples.
 - The analysis uses windows in ms after a phase starts. For each GPU, it calculates the median over all launches of one config. Each table cell shows the median over GPUs, with [min, max].
 - Each `urand` launch has a `zero` launch as its control. The analysis divides each speed after a burst by the speed of the same work after 2 s of idle on the same GPU.
+
+## Ridge-point kernel (`ridge/ridge.cu`)
+
+This kernel is for question 4 only (`results/ridge.md`). It is not `lm.cu`, and it has no phases and no tracer SMs.
+
+- One persistent CTA for each SM (224 KB of shared memory) and 2 warps. A green context gives the launch n SMs.
+- Thread 0 (the producer) loads 16 KB A tiles from HBM into a ring of 12 slots with TMA. Each CTA reads its own part of a 4 GB buffer, so L2 does not supply the data again.
+- Warp 1 (the MMA warp) waits for a full slot. It then issues `tcgen05.mma` (M128 N256 K16, bf16) with the tile as A and a resident 32 KB B tile. One MMA is 128 cycles of tensor work.
+- The mean number of MMAs for each tile is I / 64, where I is the tensor FLOP per HBM byte. I = 0 is TMA only. I = inf is MMA only, with no HBM loads.
+- Thread 1 (the probe) reads `clock64` and globaltimer at the edges of the measured window. This gives the SM clock of the row.
+- The host reads the NVML energy counter at the same edges. This gives the board power.
+- `noload=1` makes the producer give each slot without a TMA load. This measures the MMA loop alone.
+- Arms change only the MMA-warp loop. `naive` is the base loop. `opt` adds three changes: K (a compile-time MMA count and unrolled slots), L (a non-blocking test of the next slot), C2 (one commit for each 2 tiles). The other arms are the single changes and their pairs.
+- The kernel does not read the accumulators, so the numerical result is not checked.
