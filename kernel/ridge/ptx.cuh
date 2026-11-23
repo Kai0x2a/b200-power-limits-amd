@@ -1,5 +1,7 @@
 // Thin PTX wrappers for sm_100a: mbarrier, TMA, tcgen05 (UMMA + TMEM), sync/fences.
 // Written from the PTX ISA; no external libraries.
+// Ridge copy: kernel/ptx.cuh without its fp8/fp4 additions, frozen so that changes to the shared header for lm.cu
+// cannot change the SASS of the ridge kernel.
 #pragma once
 #include <cuda.h>
 #include <cuda_bf16.h>

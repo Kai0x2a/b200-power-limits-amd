@@ -1,8 +1,9 @@
 # Ridge analysis: the baseline kernel was issuer-bound (short history)
 
 The ridge results now come from `kernel/ridge/ridge.cu`, arm `opt` (`results/ridge.md`). This note keeps what the earlier
-work found about the first kernel. The code, the data and the full results of that work are not in this repository.
-They are on the branch `ridge-point-fix`, up to commit 439c4d8. The set and job names below refer to that branch.
+work found about the first kernel. The code and the full results of that work are not in this branch. They are on the
+branch `ridge-point-fix`, up to commit 439c4d8, and the set and job names below refer to that branch. The rows of those
+jobs are not published (not on that branch either), so the numbers in this note cannot be checked from the repository.
 
 ## The baseline kernel (`kernel/ix/ix.cu`, base loop; removed)
 
@@ -17,7 +18,7 @@ that issues `tcgen05.mma` M128 N256 K16 (bf16, 128 cycles of tensor work for eac
   - MMA at full rate plus a free TMA stream at full rate on the same SMs did not slow each other.
   - A deeper ring did not help after 4 slots.
 - **About 122 cycles of each tile were the measurement.** The timer read (globaltimer + warp shuffle) on each tile was in
-  the MMA loop. With one timer read for each 16 tiles (arm T), the cost became 359 + 72 n (set xc, job 24989).
+  the MMA loop. With one timer read for each 16 tiles (arm T), the cost became 359 + 72 k for k MMAs per tile (set xc, job 24989).
 - **With a fast loop the next limit was the producer thread.** The fast `ix` arms (K, L, C2 and two issuing warps) went
   down to a flat 403-426 cycles for each tile with no HBM traffic. A change of 4 instructions in the producer loop changed
   their rate by 7-8 % (job 24998). The producer loop of the ridge kernel is shorter: its opt arm uses 244 cycles at 1 MMA per tile and

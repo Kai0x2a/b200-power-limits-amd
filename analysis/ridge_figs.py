@@ -1,8 +1,8 @@
 """Figures of the ridge-point study (results/ridge.md): kernel/ridge/ridge.cu, arm opt, n = 148, sets ridge_arms and
 ridge_high. Values come from ridge.curve() (per board: median over rounds; plots: median and [min, max] over boards).
 Usage (from analysis/):
-  python ridge_figs.py                  the study data (data/ridge/) -> results/fig/ridge/*.png
-  python ridge_figs.py --yours <dir>    also plot your random-data rows from <dir> (sets ridge_arms and ridge_high,
+  python3 ridge_figs.py                  the study data (data/ridge/) -> results/fig/ridge/*.png
+  python3 ridge_figs.py --yours <dir>    also plot your random-data rows from <dir> (sets ridge_arms and ridge_high,
                                         any job id) -> <dir>/fig/*.png"""
 import os, sys
 import numpy as np
@@ -135,7 +135,8 @@ def fig_roof_gap():
     ax.axvline(ridge_I, color=INK2, lw=0.9, ls=(0, (1, 2)), label=f'ridge point (I = {ridge_I:.0f})')
     ridge_x(ax); ax.set_ylim(0, 2450); ax.set_ylabel('bf16 tensor throughput (TFLOP/s)'); legend(ax)
     save(fig, f'roofline_gap_shaded.png', 'The gap between the roofline and the throughput with random data. At I >= 256 the clock cut explains all of it.',
-         [ridge_star(D), '* Clock-cut part: roofline at the measured SM clock, min(I x BW, 148 x 8192 FLOP per cycle x clock), against the roofline.'])
+         [ridge_star(D), '* Clock-cut part: roofline at the measured SM clock, min(I x BW, 148 x 8192 FLOP per cycle x clock), against the roofline.',
+          '* Measured at the dots only; between them the clock and the rate are interpolated (log I), so the shapes there are not data.'])
 
 
 def fig_roof_share():

@@ -7,14 +7,17 @@
 //              (each CTA walks its own region, no L2 reuse). full[s]: expect_tx; empty[s]: released by the MMA warp.
 //              It reads the globaltimer on each tile for the stop test.
 //   thread 1  (probe): clock64 vs globaltimer over the window (the SM clock of the row).
-//   warp 1    (MMA): waits full[s], issues n tcgen05.mma (cta_group::1, M128 N256 K16, 128 cycles of tensor work each) with
+//   warp 1    (MMA): waits full[s], issues k tcgen05.mma (cta_group::1, M128 N256 K16, 128 cycles of tensor work each) with
 //              the arrived tile as A and a resident 32 KB B tile, then tcgen05.commit -> empty[s].
-//              n per tile follows a Bresenham sequence, so the mean MMAs per tile is I / 64 (I = FLOP per HBM byte).
+//              k per tile follows a Bresenham sequence, so the mean MMAs per tile is I / 64 (I = FLOP per HBM byte).
+//              A tile holds 4 K16 slices (128 B per row), so MMA j uses slice j % 4: with k > 4 the MMAs use the same
+//              data again. The FLOP count is right, but this is not a GEMM (k is the reuse of each loaded byte).
+//              In these comments k = MMAs per tile and n = active SMs (config n=).
 //
 // Arms (the MMA warp loop only; the producer and the probe are the same in all arms):
-//   naive = the base loop shape: slot t % 12, n from the Bresenham counter, poll full[s] (try_wait in a loop),
-//           n MMAs, one commit per tile. The window counter (globaltimer read + test) runs once per 16 tiles.
-//   K     = n is a compile-time constant (NK) and the 12 slots are unrolled (no modulo, no Bresenham counter).
+//   naive = the base loop shape: slot t % 12, k from the Bresenham counter, poll full[s] (try_wait in a loop),
+//           k MMAs, one commit per tile. The window counter (globaltimer read + test) runs once per 16 tiles.
+//   K     = k is a compile-time constant (NK) and the 12 slots are unrolled (no modulo, no Bresenham counter).
 //   L     = after the MMAs of a tile, a non-blocking test of the next full[]; if it passed, the next wait is skipped.
 //   C2    = one commit per 2 tiles (odd slots); the producer waits on empty[s | 1].
 //   opt   = K + L + C2. All 8 combinations are built: naive, K, L, C2, KL, KC2, LC2, opt.
@@ -122,7 +125,7 @@ __device__ __forceinline__ void mma_role(const Params& p, uint8_t* smem, uint32_
       if (++nt == TICK) { tick(0, (u64)TICK * TILE); nt = 0; }
     }
   } else {
-    // I > 0: the study loop. Without K: the naive shape (t % S, Bresenham n). With K: n = NK, unrolled slots.
+    // I > 0: the study loop. Without K: the naive shape (t % S, Bresenham k; variable n). With K: k = NK, unrolled slots.
     constexpr bool bK = V & XK, bL = V & XL, bC2 = V & XC2;
     const int nb = p.I / u, rem = p.I % u;
     bool pre = false; u64 pf = 0, pb = 0; int nt = 0;
@@ -240,7 +243,7 @@ static void sleep_until_s(double t) { double d = t - cap::Nvml::now(); if (d > 0
 static double median(std::vector<double> v) { if (v.empty()) return 0; std::sort(v.begin(), v.end()); return v[v.size() / 2]; }
 
 typedef void (*KF)(const Params);
-template <int V> static KF kern(int n) {   // without K: one kernel for all n; with K: one kernel per n
+template <int V> static KF kern(int n) {   // n = k MMAs per tile. Without K: one kernel for all k; with K: one kernel per k
   if constexpr ((V & XK) == 0) return ridge_kernel<V>;
   else switch (n) {
     case 1: return ridge_kernel<V, 1>; case 2: return ridge_kernel<V, 2>; case 3: return ridge_kernel<V, 3>; case 4: return ridge_kernel<V, 4>;
@@ -284,7 +287,7 @@ int main() {
     if (v && (p.I <= 0 || ((v & XK) && p.I % 64))) { fprintf(stderr, "arm %s: needs I > 0%s\n", arm.c_str(), (v & XK) ? ", I % 64 = 0" : ""); return 1; }
     if (p.noload && p.I <= 0) { fprintf(stderr, "noload needs I > 0\n"); return 1; }
     KF kf = pick(v, p.I / 64);
-    if (!kf) { fprintf(stderr, "arm %s: no kernel for n = %d\n", arm.c_str(), p.I / 64); return 1; }
+    if (!kf) { fprintf(stderr, "arm %s: no kernel for k = %d MMAs per tile\n", arm.c_str(), p.I / 64); return 1; }
     static std::map<KF, bool> attr; if (!attr[kf]) { CK(cudaFuncSetAttribute(kf, cudaFuncAttributeMaxDynamicSharedMemorySize, SMEM_BYTES)); attr[kf] = true; }
     p.data = ds == "zero" ? 0 : 1;
     if (ds != "zero" && ds != "urand") { fprintf(stderr, "data must be zero or urand\n"); return 1; }

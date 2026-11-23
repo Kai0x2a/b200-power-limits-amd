@@ -1,6 +1,8 @@
 """Config sets for build/lm (and build/ridge/ridge for the ridge_* sets): python3 harness/configs.py -> cfg/<set>_r<rank>.txt (rank 0..3, one file per GPU).
 
 Each line is one lm launch (key=val). lm idles reset_s = 2 s before each launch and drops the row if NVML 0x4 is set.
+The ridge_* sets are different: build/ridge/ridge idles pre_idle_ms = 300 ms before each launch and keeps all rows
+(also the rows with 0x4; the row has share4).
 Pairs (data=urand, data=zero) stay adjacent. Rounds alternate order (ABAB): odd rounds reverse the item order and the order
 inside each pair. A seed per (set, rank) also shuffles the items inside each round. The seeds reproduce the runs in results/."""
 import os, random
@@ -133,7 +135,7 @@ def ridge_arms(seed):   # main: all 8 arms, urand/zero pairs at I = 128-512, n =
     it = [PAIR(f'name=ridge_arms arm={a} I={I} {RIDGE_BASE}') for a in RIDGE_ARMS for I in (128, 192, 256, 320, 384, 512)]
     it += [PAIR(f'name=ridge_arms arm=naive I={I} {RIDGE_BASE}') for I in (0, 'inf')]
     return rounds(it, 2, seed)
-def ridge_loop(seed):   # loop alone (noload, n MMAs per tile = 1-8) for all arms; n = 96 SMs (no power cap) naive / opt
+def ridge_loop(seed):   # loop alone (noload, k = 1-8 MMAs per tile) for all arms; n = 96 SMs (no power cap) naive / opt
     nb = RIDGE_BASE.replace('dur_s=3.5', 'dur_s=2')
     it = [f'name=ridge_loop arm={a} I={64 * k} noload=1 {nb} data=zero' for a in RIDGE_ARMS for k in (1, 2, 3, 4, 5, 6, 8)]
     n96 = RIDGE_BASE.replace('n=148', 'n=96')

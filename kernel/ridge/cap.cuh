@@ -1,6 +1,7 @@
-// cap.cuh: shared host/device helpers for the captrade study (header only).
-// Sources: burst/burstgemm.cu (green contexts, GPC map, DOMS, probe), refcheck/refclk.cu (normal fill, NVML power,
-// host<->globaltimer offset). Build: nvcc -gencode arch=compute_100a,code=sm_100a -O3 -std=c++17 ... -lnvidia-ml -lcuda
+// cap.cuh (ridge copy): host/device helpers for the ridge-point kernel (header only): NVML sampler, config parser, valid_zero,
+// device init. ridge.cu uses only these; the green-context and probe helpers below are not used by ridge.cu.
+// Frozen copy of kernel/cap.cuh (same code), so that changes to the shared header for lm.cu cannot change the SASS
+// of the ridge kernel. Build: make ridge.
 #pragma once
 #include <cuda.h>
 #include <cuda_bf16.h>

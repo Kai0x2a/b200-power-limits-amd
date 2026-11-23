@@ -10,11 +10,11 @@ Anchors per board and n (zero data, arm naive): BW = TB/s at I = 0, P = TFLOP/s 
   loop alone (noload): cycles per tile = 128 k P / A, k = I / 64 MMAs per tile (= 128 k when the loop is at P).
     The line L + c k is fitted only over the k where the loop sets the rate (cycles > 1.02 x 128 k).
 Usage (from analysis/):
-  python ridge.py smoke     set ridge_smoke: anchors, naive vs opt, I = 768 check (must be <= P), noload check
-  python ridge.py arms      sets ridge_arms (all arms, n = 148) and ridge_loop (noload; n = 96)
-  python ridge.py high      set ridge_high: opt above the ridge, I = 512-2048 and inf
-  python ridge.py curve     the opt curve: ridge_arms (I <= 512) + ridge_high (I > 512, inf)
-  python ridge.py compare <dir> [--all]
+  python3 ridge.py smoke     set ridge_smoke: anchors, naive vs opt, I = 768 check (must be <= P), noload check
+  python3 ridge.py arms      sets ridge_arms (all arms, n = 148) and ridge_loop (noload; n = 96)
+  python3 ridge.py high      set ridge_high: opt above the ridge, I = 512-2048 and inf
+  python3 ridge.py curve     the opt curve: ridge_arms (I <= 512) + ridge_high (I > 512, inf)
+  python3 ridge.py compare <dir> [--all]
                             your rows in <dir> (any job id) against the study data, set by set (arms naive and opt;
                             --all = all arms)."""
 import collections, glob, json, os, sys
@@ -266,11 +266,11 @@ SETS = ('ridge_smoke', 'ridge_arms', 'ridge_loop', 'ridge_high')
 
 
 def compare():
-    """Your rows (python ridge.py compare <dir>) against the study data, for each set that <dir> holds.
+    """Your rows (python3 ridge.py compare <dir>) against the study data, for each set that <dir> holds.
     Per key: rate (TFLOP/s; TB/s at I = 0), SM clock, power and % of R, as median [min, max] over boards.
     diff = your median / our median - 1. in = your median rate is inside our [min, max] over boards."""
     args = [a for a in sys.argv[2:] if not a.startswith('--')]
-    if not args: sys.exit('usage: python ridge.py compare <dir> [--all]')
+    if not args: sys.exit('usage: python3 ridge.py compare <dir> [--all]')
     theirs_dir, all_arms = args[0], '--all' in sys.argv
     found = False
     for kind in SETS:

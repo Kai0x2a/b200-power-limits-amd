@@ -8,7 +8,7 @@ farther below its theoretical maximum than the speed at other I? (Question 4 in 
   (a simple issue loop) is a reference and gives the anchors.
 - Script: `analysis/ridge.py` (tables, full outputs at the end) and `analysis/ridge_figs.py` (figures in `fig/ridge/`).
 - Data: `data/ridge/` (rows and config files of jobs 25044, 25045, 25049). Sets: ridge_smoke (job 25044), ridge_arms and
-  ridge_loop (job 25045), ridge_high (job 25049).
+  ridge_loop (job 25045), ridge_high (job 25049). `data/ridge/check_25051/`: the reproduction check (see below).
 - History of the first kernel of this study (removed): `results/ridge_baseline.md`.
 
 ## Test conditions
@@ -19,7 +19,7 @@ farther below its theoretical maximum than the speed at other I? (Question 4 in 
 | Boards | 3 boards in one node (PCI bus 52, 61, 9D). One more board (bus 43) was defective and was not used. |
 | Software | CUDA 13.1 (nvcc V13.1.115), NVIDIA driver 620.70.06 (see below) |
 | Kernel | 1 CTA per SM, 12-slot TMA ring of 16 KB A tiles, resident 32 KB B tile, `tcgen05.mma` M128 N256 K16, bf16 |
-| Data | urand (random bf16 values) and zero (all zeros, much lower power) |
+| Data | urand: each bf16 value has a random sign, a fixed exponent and 7 random mantissa bits, so \|v\| is in [0.5, 1) (`rand_word` in `ridge.cu`). zero: all bits 0 (much lower power). Other distributions (for example normal data) are not measured. |
 | Run | 3.5 s per row (ridge_loop noload rows: 2 s). The measured window is 0.4-0.95 of the run. |
 | Idle | 300 ms idle before each row (`pre_idle_ms`). All rows are used, also the rows with the power cap active. |
 | Order | 2 rounds per set. The second round has the reverse order. A seed per set and GPU shuffles each round. |
@@ -32,34 +32,60 @@ Each table cell is the median over the 3 boards [min, max], and each board value
 The study jobs did not record the driver version. The check job 25051 (below) ran on the same node and recorded driver
 620.70.06. I did not measure if a different driver changes the results.
 
+## What the columns measure
+
+| Column | Measurement |
+|---|---|
+| TFLOP/s (`A_main`) | Tensor FLOP that the MMA warps issue in the window, divided by the window length (globaltimer). At I = 0: TB/s. |
+| SM clock (`mhz_true`) | For each SM: `clock64` cycles divided by globaltimer ns over the window (probe thread). Median over the SMs. |
+| power W (`P_W`) | NVML energy counter at the window end minus at the window start, divided by the host time between the two reads. |
+| `w_max_nvml` | The largest `nvmlDeviceGetPowerUsage` reading in the window (sampled each 1 ms). On this GPU each reading is the power averaged over 1 s (`nvml.h`). |
+| share4 | The share of the 1 ms NVML samples in the window with clock-event reason 0x4 (`nvmlClocksEventReasonSwPowerCap`, the software power cap). 1 = the cap held the clock in all of the window, 0 = never. |
+
+**The power readings and the 1000 W limit.** Under the cap (share4 >= 0.99, 635 rows) the 1 s NVML average stays at
+994-1000 W (5-95 % range; the largest value in all rows is 1005.9 W). `P_W` has two modes. In 470 of these rows it is
+0-2 % below `w_max_nvml` (median 983 W). In 165 rows it is 3-5 % above (median 1034 W). The high mode occurs on all
+3 boards and with both data kinds, in about 1 of 4 rows of 3.5 s and in 1 % of the 2 s rows. I did not find its cause.
+Thus a `P_W` above 1000 W does not show that the board drew more than the limit, and power differences of up to about
+50 W between rows under the cap are within this offset. This file does not read them as real differences. The power
+changes with zero data (for example 974 W to 575 W above the ridge) are much larger than the offset.
+
 ## Reproduce
 
 All commands run from the top directory of the repository.
 
 ```
+python3 -m pip install -r requirements.txt   # numpy, matplotlib (analysis), nvidia-ml-py (harness)
 make ridge                      # build/ridge/ridge
 make cfg                        # cfg/ridge_{smoke,arms,loop,high}_r*.txt (ranks 0-2 = the files that the jobs ran)
 LM_DATA=<your data dir> PY=<python with pynvml> \
   sbatch -p <partition> --time=00:20:00 --gres=gpu:3 -o logs/%j.out harness/job.sh ridge_smoke
 ```
 
+Without Slurm, run one GPU (rank r reads `cfg/<set>_r<r>.txt`; the job id in the file names is `local`):
+
+```
+LM_DATA=<your data dir> PY=<python with pynvml> GPU_RANK=0 CUDA_VISIBLE_DEVICES=0 bash harness/run.sh ridge_smoke
+```
+
 Set times in our jobs: ridge_smoke 2.8 min, ridge_arms 12.7 min, ridge_loop 7.1 min, ridge_high 2.1 min (each set runs
-on all GPUs at the same time). If a GPU is defective, set `SKIP_BUS=<pci bus id>`.
+on all GPUs at the same time). If a GPU is defective, set `SKIP_BUS=<pci bus id>`. `make cfg` writes ranks 0-3 only, so
+use at most 4 GPUs (with more, `run.sh` stops at the ranks with no config file).
 
 The tables and the figures of this file (study data in `data/ridge/`):
 
 ```
 cd analysis
-python ridge.py smoke | arms | high | curve
-python ridge_figs.py
+python3 ridge.py smoke | arms | high | curve
+python3 ridge_figs.py
 ```
 
 ## Compare your runs with our numbers
 
 ```
 cd analysis
-python ridge.py compare <your data dir>              # arms naive and opt; add --all for all arms
-python ridge_figs.py --yours <your data dir>         # our figures with your points; writes <your data dir>/fig/
+python3 ridge.py compare <your data dir>              # arms naive and opt; add --all for all arms
+python3 ridge_figs.py --yours <your data dir>         # our figures with your points; writes <your data dir>/fig/
 ```
 
 `compare` reads each ridge_* set in your directory (any job id) and puts your values next to ours for each row key
@@ -67,7 +93,10 @@ python ridge_figs.py --yours <your data dir>         # our figures with your poi
 `diff` = your median / our median - 1. `in` = yes if your median rate is inside our range over the 3 boards.
 Our range comes from only 3 boards in one node, so a value outside it is not necessarily an error.
 Check (job 25051, 2026-11-22): set ridge_smoke, built and run from this branch on the same 3 boards, against job 25044.
-All 22 row keys are within 0.2 % of our rate. 21 of 22 are inside our range. The key naive, I = 320, urand is 0.1 % below it.
+All 22 row keys are within 0.2 % of our rate. 21 of 22 are inside our range. The key naive, I = 320, urand is at the
+lower edge of our range (0.0003 % below our lowest board; 0.08 % below our median). The rows and config files of this
+job are in `data/ridge/check_25051/` (`gpus.csv` = the bus, driver and power limit of each GPU, from the job log).
+To repeat the check: `python3 ridge.py compare ../data/ridge/check_25051`.
 
 Things that possibly change the results: the power limit (`nvidia-smi -q -d POWER`), the board temperature, the cooling,
 a power profile or power smoothing, and other work on the same node.
@@ -95,18 +124,19 @@ Uncapped roofline R = min(I BW, P) with BW = 7.36 TB/s, P = 2240 TFLOP/s (zero-d
 The values are the output of `ridge.py curve`: I = 128-512 from ridge_arms (job 25045), I = inf from ridge_high
 (job 25049). I = inf is arm naive, because opt has no I = inf kernel (at I = inf there is no TMA stream, so the loop
 changes of opt do not apply). I = inf per board: 1859-1884 TFLOP/s at 1532-1551 MHz. The same I = inf row in ridge_arms
-gave the same rate (1853-1883 TFLOP/s at 1528-1542 MHz) at 1006-1037 W per board, so the board power under the cap varies
-by about 30 W from job to job. I = 0 (TMA only) with urand (ridge_arms, per board): 7.36 TB/s at 1943-1961 MHz
+gave the same rate (1853-1883 TFLOP/s at 1528-1542 MHz) at 1006-1037 W per board. 5 of its 6 rows are in the high mode
+of `P_W` (see "What the columns measure"); the 1 s NVML average was 994-1002 W in both jobs. I = 0 (TMA only) with urand (ridge_arms, per board): 7.36 TB/s at 1943-1961 MHz
 (share4 0.3-1.0), the same rate as zero data.
 
 ## Outcome
 
-1. **With random data, the cap is active at every I (share4 = 1) and the power stays at 981-1011 W.**
+1. **With random data, the cap is active at every I (share4 = 1) and the power stays at about 1000 W** (`P_W` medians
+   981-1011 W).
 2. **At and above the ridge (I >= 256) the loss is the SM-clock cut only.** The rate is the tensor peak at the row clock
    (99.7-100.0 %). The rate falls with the clock: at I = 320 the clock is 58.4 % of 1847 MHz and the rate is 58.3 % of R.
 3. **The clock is lowest near the ridge.** 994-1078 MHz at I = 256-320, against 1160 at I = 128, 1244 at I = 512 and
-   1537 at I = inf. The power is the same (about 1000 W) at all I, so the board energy per SM cycle is largest at
-   I = 192-320.
+   1537 at I = inf. The power is about 1000 W at all I (the differences are within the offset of
+   `P_W`), so the board energy per SM cycle is largest where the clock is lowest, at I = 192-320.
    The share of R is lowest at I = 320 (58.3 %), next to the ridge (304).
 4. **The cap moves the ridge to a lower I.** At 994 MHz the tensor peak is 1205 TFLOP/s, so the kernel is compute-bound
    at I = 256 (99.9 % of the tensor peak at its clock), where the uncapped roofline is memory-bound (I BW = 1884).
@@ -153,7 +183,7 @@ helpers) have the same SASS as before this change.
 - Only one tile shape (M128 N256 K16, 12 slots, 1 CTA per SM). The numerical result is not checked (accumulators not read).
 - 3 boards.
 
-# Script output: python ridge.py smoke (job 25044)
+# Script output: python3 ridge.py smoke (job 25044)
 
 # ridge smoke: set ridge_smoke, boards 52, 61, 9D
 
@@ -192,7 +222,7 @@ helpers) have the same SASS as before this change.
 | naive | 648.8 [648.7, 649.0] | 2240.9 [2233.4, 2244.8] |
 | opt | 511.9 [511.9, 512.1] | 2240.8 [2233.4, 2244.8] |
 
-# Script output: python ridge.py arms (job 25045)
+# Script output: python3 ridge.py arms (job 25045)
 
 # ridge arms: sets ridge_arms + ridge_loop, boards 52, 61, 9D
 
@@ -564,7 +594,7 @@ helpers) have the same SASS as before this change.
 | LC2 | 384.4 [382.4, 384.9] | 457.3 [455.0, 457.5] | 530.0 [527.5, 530.1] | 603.1 [600.3, 603.4] | 675.9 [672.7, 676.2] | 768.0 [764.2, 768.2] | 1023.8 [1018.9, 1024.2] | 311.4 [309.8, 312.1] | 72.7 [72.6, 73.0] | 1-5 |
 | opt | 244.0 [242.8, 244.5] | 256.0 [254.7, 256.1] | 383.9 [382.1, 384.1] | 511.9 [509.5, 512.1] | 639.9 [636.8, 640.1] | 767.9 [764.2, 768.1] | 1023.8 [1018.9, 1024.2] | - | - | - |
 
-# Script output: python ridge.py high (job 25049)
+# Script output: python3 ridge.py high (job 25049)
 
 # Above the ridge: set ridge_high, boards 52, 61, 9D
 
@@ -591,7 +621,7 @@ helpers) have the same SASS as before this change.
 | power W, zero | 974.1 [959.5, 981.1] | 905.2 [875.3, 912.7] | 840.2 [839.2, 845.7] | 804.6 [792.7, 805.8] | 738.9 [737.9, 748.1] | 705.5 [696.8, 708.0] | 575.3 [569.9, 590.8] |
 | share4, zero | 0.0 [0.0, 0.0] | 0.0 [0.0, 0.0] | 0.0 [0.0, 0.0] | 0.0 [0.0, 0.0] | 0.0 [0.0, 0.0] | 0.0 [0.0, 0.0] | 0.0 [0.0, 0.0] |
 
-# Script output: python ridge.py curve (jobs 25045 + 25049; the data of the blog ridge figures)
+# Script output: python3 ridge.py curve (jobs 25045 + 25049; the data of the blog ridge figures)
 
 # Ridge curve: opt, n = 148 (ridge_arms: I = 128-512, ridge_high: I = 640-2048, inf)
 

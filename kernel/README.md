@@ -70,8 +70,14 @@ This kernel is for question 4 only (`results/ridge.md`). It is not `lm.cu`, and 
 - Thread 0 (the producer) loads 16 KB A tiles from HBM into a ring of 12 slots with TMA. Each CTA reads its own part of a 4 GB buffer, so L2 does not supply the data again.
 - Warp 1 (the MMA warp) waits for a full slot. It then issues `tcgen05.mma` (M128 N256 K16, bf16) with the tile as A and a resident 32 KB B tile. One MMA is 128 cycles of tensor work.
 - The mean number of MMAs for each tile is I / 64, where I is the tensor FLOP per HBM byte. I = 0 is TMA only. I = inf is MMA only, with no HBM loads.
+- A 16 KB tile holds 4 K16 slices (128 B per row). With k MMAs for each tile, MMA j uses slice j % 4, so with k > 4 the
+  MMAs use the same data again. The FLOP count is correct, but the kernel is not a GEMM: k sets how often each byte
+  loaded from HBM is used. In this section k = MMAs per tile and n = the number of active SMs.
 - Thread 1 (the probe) reads `clock64` and globaltimer at the edges of the measured window. This gives the SM clock of the row.
 - The host reads the NVML energy counter at the same edges. This gives the board power.
 - `noload=1` makes the producer give each slot without a TMA load. This measures the MMA loop alone.
 - Arms change only the MMA-warp loop. `naive` is the base loop. `opt` adds three changes: K (a compile-time MMA count and unrolled slots), L (a non-blocking test of the next slot), C2 (one commit for each 2 tiles). The other arms are the single changes and their pairs.
 - The kernel does not read the accumulators, so the numerical result is not checked.
+- `ridge/ptx.cuh` and `ridge/cap.cuh` are frozen copies of `ptx.cuh` (without the fp8/fp4 additions) and `cap.cuh`. Thus a
+  change to the shared headers for `lm.cu` cannot change the SASS of the ridge kernel, whose rate is sensitive to small
+  changes in the MMA and producer loops.
