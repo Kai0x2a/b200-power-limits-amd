@@ -1,4 +1,4 @@
-"""Config sets for build/burst (build/schedule for the q* sets, build/ridge/ridge for the ridge_* sets): python3 harness/configs.py -> cfg/<set>_r<rank>.txt (rank 0..3, one file per GPU).
+"""Config sets for build/burst (build/schedule for the q* sets, build/ridge/ridge for the ridge_* sets): python3 harness/configs.py -> cfg/<set>_r<rank>.txt (one file per GPU: rank 0..7 for the dom*, cd*, qo, qk, qcs and qn sets, else 0..3).
 
 Each line is one launch (key=val). The burst kernel idles reset_s = 2 s before each launch and drops the row if NVML 0x4 is set.
 The ridge_* sets are different: build/ridge/ridge idles pre_idle_ms = 300 ms before each launch and keeps all rows
@@ -362,8 +362,8 @@ def belowb(seed):
 def belowbd_smoke(seed):   # smoke for the D variants (pv = 4-6), 1 round
     b32 = RIDGE_BASE.replace('n=148', 'n=32')
     return rounds([f'name=belowbd_smoke arm={a} I={I} pv={v} {b32} data=zero' for a, I in (('naive', 0), ('opt', 128)) for v in (4, 5, 6)], 1, seed)
-# Phase C of results/ridge_below.md (kernel/ridge/bx_<tag>.cu, run.sh maps set bx<tag>_* to build/ridge_bx/<tag> and
-# bx*_ref* to build/ridge/producer_variants for the A/B rows). Each tag has its own seed range (ring 600-649, ts 650-699,
+# Phase C of results/ridge_below.md (tags ring, ts, box, mp: kernel/ridge/ring_size.cu, tile_timestamps.cu, tma_box.cu, producer_threads.cu).
+# run.sh maps set bx<tag>_* to build/ridge/<that name> and bx*_ref* to build/ridge/producer_variants for the A/B rows. Each tag has its own seed range (ring 600-649, ts 650-699,
 # box 700-749, mp 750-799; the mp ridge follow-up uses 775-793).
 B32 = RIDGE_BASE.replace('n=148', 'n=32')
 # --- phase C, tag ring: kernel/ridge/ring_size.cu, results/ridge_below_ring.md ---

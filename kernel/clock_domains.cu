@@ -1,5 +1,5 @@
 // clock_domains.cu: do different SMs of one B200 run at different clocks at the same moment? (sm_100a)
-// The repo uses it for the clock-domain map (config set dom2, analysis/clock_domains.py), which gives DOMS in common.cuh.
+// The repo uses it for the clock-domain map (config set dom2, analysis/clock_domains.py), which gives DOMS_A / DOMS_B in common.cuh.
 //
 // One persistent CTA per SM (200 KB smem forces 1 CTA/SM). The SM's role comes from a table indexed by %smid:
 //   role 0 = idle: only the ruler warp runs.

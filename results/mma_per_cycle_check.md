@@ -13,6 +13,9 @@
 | w4long | zero | 6 | 0.12201 | 0.07 |
 
 Pooled k = 0.12206e-3 batches/SM/cycle. Constant within 0.5 %: FAIL
+Rows outside 0.5 %: 5 of 384: w4long urand board 52 nA 148 +0.94 %, w4long urand board 52 nA 148 +0.94 %, w4long urand board 52 nA 148 +0.96 %, e1s urand board 52 nA 148 +1.27 %, e1s urand board 52 nA 148 +1.39 %.
+Thus the window values of these rows, and the kappa of the windows that use them, have an error of up to this size.
+The kappa values of the blog come from direct MMA counts per window (mma_per_cycle_by_sm_count.py), which do not need this check.
 
 ## Window clock (MHz) and urand/zero window throughput ratio, by actual n
 

@@ -10,7 +10,7 @@ This file tells how the kernels make their load, where the clock probe is, and h
 | `ridge/ridge.cu` | `build/ridge/ridge` | `ridge_*`, `below_*` | The ridge-point kernel (question 4). |
 | `ridge/producer_variants.cu` and copies | `build/ridge/<name>` | `belowb*`, `bx*` | Study kernels for the work below the ridge (`results/ridge_below.md`). |
 
-`common.cuh` holds the host code of the first three kernels. `ridge/host.cuh` holds the host code of the ridge kernels. `ptx.cuh` holds the PTX wrappers of all kernels.
+`common.cuh` holds the host code of `burst.cu` and `schedule.cu`. `ridge/host.cuh` holds the host code of the ridge kernels. `ptx.cuh` holds the PTX wrappers of all kernels.
 
 ## One launch, one schedule
 
@@ -69,9 +69,9 @@ The record times are different on each SM, thus the host puts each interval in a
 - Before each launch, the GPU is idle for 2 s (`reset_s`). If NVML shows 0x4 in the last 100 ms of the idle time, the analysis does not use the launch.
 - A host thread reads NVML at 1 ms intervals: clock, power, temperature, and clocks-event reasons. The NVML energy counter gives the mean power of the launch.
 - For each 0.1 ms bin, the host keeps the median over the SMs of each clock domain and over all SMs.
-- A clock domain is a group of SMs with one clock. MMA on one SM decreased the clock of only 16 to 20 SMs, from 1963-1965 MHz to 1839-1853 MHz.
-- `clock_domains.cu` (config set `dom`, `analysis/clock_domains.py`) finds the domains. Each launch runs MMA on one SM, and the probe on each other SM measures its clock.
-  An SM is in the domain if its clock is less than 97 % of the fastest SM. Two runs on two GPUs found the same 8 domains, which are the `DOMS` table in `common.cuh`.
+- A clock domain is a group of SMs with one clock. MMA on one SM decreased the clock of only 12 to 20 SMs, from 1963-1965 MHz to 1839-1853 MHz.
+- `clock_domains.cu` (config set `dom2`, `analysis/clock_domains.py`) finds the domains. Each launch runs MMA on one SM, and the probe on each other SM measures its clock.
+  An SM is in the domain if its clock is less than 97 % of the fastest SM. The runs on 7 GPUs found 8 domains in two map variants, which are the `DOMS_A` and `DOMS_B` tables in `common.cuh`.
 - The host writes one trace file for each launch: `float32 [9 series][2 values][bins]`. The values are the SM clock (MHz) and the probe FFMA rate.
 - The host writes one JSON row for each launch: the config, the phase times, the batch and work counts, the energy-counter power, and the NVML samples.
 - The analysis uses windows in ms after a phase starts. For each GPU, it calculates the median over all launches of one config. Each table cell shows the median over GPUs, with [min, max].

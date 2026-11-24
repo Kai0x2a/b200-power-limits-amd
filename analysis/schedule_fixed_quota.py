@@ -5,17 +5,16 @@ Energy from the board energy counter (coarse: about +-50 J per launch at this le
 Claim only if the sign is the same on all boards and the effect is above 1 %."""
 import collections, glob, json, os
 import numpy as np
-from lmdata import DIRS, job, F, table, h2
+from lmdata import files, job, F, table, h2
 
 def load():
     rows = []
-    for d in DIRS:
-        for f in sorted(glob.glob(f'{d}/q4_{job("q4")}_r*.jsonl')):
-            cfg = [dict(t.split('=', 1) for t in l.split()) for l in open(f[:-6] + '.cfg') if l.strip()]
-            for l in open(f):
-                r = json.loads(l)
-                if not r['reset_ok']: continue
-                r['gpu'] = r['bus'][5:7]; r['arm'] = cfg[r['idx']]['arm']; rows.append(r)
+    for f in files('q4', job('q4')):
+        cfg = [dict(t.split('=', 1) for t in l.split()) for l in open(f[:-6] + '.cfg') if l.strip()]
+        for l in open(f):
+            r = json.loads(l)
+            if not r['reset_ok']: continue
+            r['gpu'] = r['bus'][5:7]; r['arm'] = cfg[r['idx']]['arm']; rows.append(r)
     return rows
 
 def split(r):

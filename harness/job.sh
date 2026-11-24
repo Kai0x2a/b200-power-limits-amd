@@ -1,5 +1,5 @@
 #!/bin/bash
-# Slurm entry (submit from the repo root): sbatch -p priority --time=30:00 --gres=gpu:3 -o logs/%j.out harness/job.sh <set> [<set> ...]
+# Slurm entry (submit from the repo root): mkdir -p logs && sbatch -p <partition> --time=<limit> --gres=gpu:<n> -o logs/%j.out harness/job.sh <set> [<set> ...]
 # Runs harness/run.sh once per usable GPU, in parallel, with GPU_RANK set (rank r reads cfg/<set>_r<r>.txt).
 # SKIP_BUS: optional PCI bus-id prefix of a GPU to leave out (example: SKIP_BUS=00000000:43).
 set -u

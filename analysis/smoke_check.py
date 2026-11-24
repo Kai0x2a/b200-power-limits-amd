@@ -4,7 +4,7 @@ schedule kernel (set qs): equal work per SM in quota phases, A vs B totals."""
 import glob, json, os, sys
 import numpy as np
 
-J = sys.argv[1]; DD = os.environ.get('LM_DATA', '/scratch/garv901/b200pl/data').split(':')[0]
+J = sys.argv[1]; DD = os.environ.get('LM_DATA', os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data')).split(':')[0]
 rd = lambda s: [json.loads(l) for f in sorted(glob.glob(f'{DD}/{s}_{J}_r*.jsonl')) for l in open(f) if l.startswith('{')]
 ok = lambda c: 'PASS' if c else 'FAIL'
 

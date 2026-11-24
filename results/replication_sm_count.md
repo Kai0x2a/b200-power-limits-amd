@@ -1,7 +1,7 @@
 # G1 replication: sets wa and wb rerun unchanged
 
 Knob: none (boards and date only). Old: job 24580 (boards 1B, 52). New: jobs 24633 (wa) and 24634 (wb) on 4-5 boards.
-The legacy scripts key on the REQUESTED n: rows 100, 108, 130, 132, 134 ran on 104, 112, 136, 136, 136 SMs.
+thresholds_by_sm_count.py now keys on nA, the SMs that ran (results/thresholds_by_sm_count.md). The tables below come from the earlier version, which keyed on the REQUESTED n: rows 100, 108, 130, 132, 134 ran on 104, 112, 136, 136, 136 SMs.
 Rows 96, 104, 112, 120, 128, 136, 148 of the second table come from set l1 (job 24360) in both versions.
 
 ## Old (24580)

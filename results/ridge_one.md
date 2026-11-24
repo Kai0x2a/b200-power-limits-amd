@@ -89,3 +89,18 @@ BW96 7.00 [6.67, 7.01] TB/s, P96 1455 [1452, 1455] TFLOP/s
 
 - Section 7 and A4 use the rows of this job only. At I = 192 with random data, one producer: 1063 TFLOP/s, 1040 MHz, 84.1 % of the roofline at the row clock.
 - The measured roofline: 7.36 TB/s and 2243 TFLOP/s (ridge at I = 305).
+
+## Reproduce
+
+From the top of the repository:
+
+```
+make ridge below cfg && mkdir -p logs
+LM_DATA=<your data dir> SKIP_BUS=<bad bus> sbatch -p <partition> --time=00:30:00 --gres=gpu:3 \
+  -o logs/%j.out harness/job.sh ridge_one_a bxmp_one_a bxmp_one_b ridge_one_b
+cd analysis
+LM_DATA=<your data dir> RIDGE_SET=one python3 ridge.py curve
+LM_DATA=<your data dir> python3 ridge_one.py
+```
+
+If `LM_DATA` has rows of more than one job for a set, set `JOB_<SET>=<job id>` (see `analysis/ridge_below_data.py`).
