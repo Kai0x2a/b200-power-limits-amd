@@ -1,6 +1,6 @@
 """The three limiter behaviours on one burst after reset, and the check for a fourth one up to 2.5 s.
 Sets: p1 (one burst, T = 20..500 ms, n = 148 / 112), l1 + wa/w4 (one 500 ms burst, n = 96..148), wa/w4long (2.5 s, n = 148),
-e1s (1.2 s, n = 104..148). Clock = all-SM median (MHz). Zero-data rows are the control: same launch, lower power."""
+e1s (1.2 s, n = 104..148), rep (replication of w4long and p1 n = 112 on all good boards). Clock = all-SM median (MHz). Zero-data rows are the control: same launch, lower power."""
 import collections
 import numpy as np
 from lmdata import load, burst_event, bygpu, wmed, smooth, flag4, heavy, F, stats, table, h2
@@ -55,4 +55,13 @@ if __name__ == '__main__':
            W + [(900, 1000), (1400, 1500), (1900, 2000), (2400, 2500)])
     E = load('e1s')
     if E: single(E, 'One 1.2 s burst after reset vs n', W + [(600, 700), (900, 1000), (1100, 1200)])
+    P = load('rep')
+    if P:
+        h2('Replication (set rep): first step at n = 112 and 148, one burst of T ms after reset')
+        res = per_gpu([r for r in P if r['name'] == 'p1'], lambda r: (r['n_req'], int(r['cfg']['T']), r['data']))
+        table(['n', 'T ms', 'data', 'plateau 2-10 ms', 'late MHz', 't_on ms', 'boards', 'events'],
+              [[*k, col(pg, 'plat'), col(pg, 'late'), col(pg, 'ton', '%.1f'), len(pg),
+                sum(1 for r in P if r['name'] == 'p1' and (r['n_req'], int(r['cfg']['T']), r['data']) == k)] for k, pg in sorted(res.items())])
+        single([r for r in P if r['name'] == 'w4long'], 'Replication (set rep): one 2.5 s burst at n = 148',
+               W + [(900, 1000), (1400, 1500), (1900, 2000), (2400, 2500)])
     print('\nZero-data rows: same launch at lower power. A clock change in urand rows that zero rows do not show is a power limit, not a clock artifact.')
