@@ -1,4 +1,4 @@
-"""Config sets for build/burst (build/schedule for the q* sets, build/ridge/ridge for the ridge_* sets): python3 harness/configs.py -> cfg/<set>_r<rank>.txt (one file per GPU: rank 0..7 for the dom*, cd*, qo, qk, qcs and qn sets, else 0..3).
+"""Config sets for build/burst (build/schedule for the q* sets, build/ridge/ridge for the ridge_* sets): python3 harness/configs.py -> cfg/<set>_r<rank>.txt (one file per GPU: rank 0..7 for the dom*, cd*, qo, qk, qcs, qn and rep sets, else 0..3).
 
 Each line is one launch (key=val). The burst kernel idles reset_s = 2 s before each launch and drops the row if NVML 0x4 is set.
 The ridge_* sets are different: build/ridge/ridge idles pre_idle_ms = 300 ms before each launch and keeps all rows
@@ -581,6 +581,16 @@ def _ro():
 def _bo():
     it = [PAIR(f'name=bxmp_one arm=opt I={I} np=2 {RIDGE_BASE}') for I in RR_I]
     return it + [f'name=bxmp_one arm=naive I={I} {RIDGE_BASE} data=zero' for I in (0, 'inf')]
+# rep: replication (2026-11-24) of two single-job claims, on all good boards (8 ranks).
+# The 2.5 s burst at n = 148 (second step, as wa/w4long), one burst at n = 112 (first step, as p1 n = 112, T = 100 / 500),
+# and a 500 ms burst at n = 148 as the reference for the first step in the same job.
+def rep(seed):
+    it = [PAIR('name=w4long n=148 T=2500 pat=G50,H2500,G500 gap=sparse')]
+    it += [PAIR(f'name=p1 T={T} n=112 pat=G50,H{T},G1000 gap=sparse') for T in (100, 500)]
+    it.append(PAIR('name=p1 T=500 n=148 pat=G50,H500,G1000 gap=sparse'))
+    return rounds(it, 8, seed)
+
+
 def ridge_one_a(seed): return rounds(_ro(), 1, seed)
 def ridge_one_b(seed): return rounds(_ro(), 1, seed + 1000)
 def bxmp_one_a(seed): return rounds(_bo(), 1, seed)
@@ -603,11 +613,11 @@ SETS = {'p1': (p1, 10), 'p2': (p2, 20), 'p3': (p3, 30), 'l1': (l1, 40), 'l3': (l
         'bxmp_smoke': (bxmp_smoke, 750), 'bxmp': (bxmp, 760), 'bxmp_ref': (bxmp_ref, 770),
         'bxmp_ridge_smoke': (bxmp_ridge_smoke, 775), 'bxmp_ridge': (bxmp_ridge, 780), 'below_ridgeref': (below_ridgeref, 790),
         'bxmp_rrza': (bxmp_rrza, 800), 'below_rrza': (below_rrza, 800), 'bxmp_rrzb': (bxmp_rrzb, 800), 'below_rrzb': (below_rrzb, 800),
-        'ridge_one_a': (ridge_one_a, 810), 'ridge_one_b': (ridge_one_b, 810), 'bxmp_one_a': (bxmp_one_a, 820), 'bxmp_one_b': (bxmp_one_b, 820)}
+        'ridge_one_a': (ridge_one_a, 810), 'ridge_one_b': (ridge_one_b, 810), 'bxmp_one_a': (bxmp_one_a, 820), 'bxmp_one_b': (bxmp_one_b, 820), 'rep': (rep, 830)}
 
 if __name__ == '__main__':
     os.makedirs(D, exist_ok=True)
     for name, (fn, s0) in SETS.items():
-        for r in range(8 if name.startswith(('dom', 'cd', 'qo', 'qk', 'qcs', 'qn')) else 4):
+        for r in range(8 if name.startswith(('dom', 'cd', 'qo', 'qk', 'qcs', 'qn', 'rep')) else 4):
             open(f'{D}/{name}_r{r}.txt', 'w').write('\n'.join(fn(s0 + r)) + '\n')
         print(f'{name:11s} {sum(1 for _ in open(f"{D}/{name}_r0.txt")):4d} launches per GPU')
