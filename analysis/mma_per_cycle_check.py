@@ -36,6 +36,11 @@ def main():
           [[s, d, len(v), f'{np.median(v)*1e3:.5f}', f'{np.max(np.abs(np.array(v)/k0-1))*100:.2f}'] for (s, d), v in sorted(ks.items())])
     ok = np.max(np.abs(allk / k0 - 1)) < 0.005
     print(f'\nPooled k = {k0*1e3:.5f}e-3 batches/SM/cycle. Constant within 0.5 %: {"PASS" if ok else "FAIL"}')
+    bad = [(r, 100 * (kconst(r) / k0 - 1)) for r in R if abs(kconst(r) / k0 - 1) >= 0.005]
+    if bad:
+        print(f'Rows outside 0.5 %: {len(bad)} of {len(R)}: ' + ', '.join(f"{r['name']} {r['data']} board {r['gpu']} nA {r['nA']} {d:+.2f} %" for r, d in bad) + '.')
+        print('Thus the window values of these rows, and the kappa of the windows that use them, have an error of up to this size.')
+        print('The kappa values of the blog come from direct MMA counts per window (mma_per_cycle_by_sm_count.py), which do not need this check.')
 
     h2('Window clock (MHz) and urand/zero window throughput ratio, by actual n')
     by = collections.defaultdict(list)

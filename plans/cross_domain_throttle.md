@@ -146,7 +146,7 @@ Map check in the same job: before `cdx`, run 2 launches from the `dom2` method: 
 On a variant A board, both SMs slow D0. On a variant B board, SM 144 slows D3 and SM 146 slows D4.
 If the result does not agree with the variant from the bus ID, the analysis must not use that board.
 
-## 6. Analysis: `analysis/cdx_domains.py`, report `results/cdx_domains.md`
+## 6. Analysis: `analysis/cross_domain_throttle.py`, report `results/cross_domain_throttle.md`
 
 Use `lmdata.load('cdx')`. Add `cdx` to `lmdata.JOBS` after the job runs.
 Use the per-domain series of the binned trace (series 0-7) and the `doms` field of each row.
@@ -201,9 +201,9 @@ A failed prediction is a result, not a problem to explain away.
    - On the SMs of the light domains, `ph_batches` of the M phase is 0. Read the per-SM data in the JSON row.
    - The number of MMA SMs is 148, 112, and 112.
    - The per-domain series of the light domains has a ruler FFMA rate that is not zero.
-4. GPU budget: approved by the user on 2026-11-21. Smoke run: 1 GPU x 5 min. Main run: 5 GPUs x 15 min limit (about 4 min of run time for each board), partition `priority` or `main`. Record each job in `BUDGET.md`.
+4. GPU budget: approved by the user on 2026-11-21. Smoke run: 1 GPU x 5 min. Main run: 5 GPUs x 15 min limit (about 4 min of run time for each board), partition `priority` or `main`.
 5. Run the map check and `cdx` on 5 GPUs: `SKIP_BUS=<bus 43> ... harness/job.sh cdx`.
-6. Run `analysis/cdx_domains.py`. Write `results/cdx_domains.md`. Add the job to `BUDGET.md`.
+6. Run `analysis/cross_domain_throttle.py`. Write `results/cross_domain_throttle.md`.
 7. Compare the result with the predictions. Write which predictions passed and which failed.
 
 ## 9. Risks

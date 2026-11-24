@@ -620,4 +620,4 @@
 | 24646 | 0000:D1:00.0 | 8 | 148 | B |
 | 24646 | 0000:DF:00.0 | 8 | 148 | B |
 
-The node has 8 B200s. The GPU on PCI bus 43 (00000000:43:00.0) is broken and ran no test, so the map covers the other 7 boards.
+Boards measured: 7 (0000:1B:00.0, 0000:52:00.0, 0000:61:00.0, 0000:9D:00.0, 0000:C3:00.0, 0000:D1:00.0, 0000:DF:00.0). A board that is not in this list ran no test.

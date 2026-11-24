@@ -1,5 +1,5 @@
 """Phase C "box" of results/ridge_below.md: cost per TMA operation against cost per byte. results/ridge_below_box.md.
-Data: data/ridge/bxbox*_<job>_r*.jsonl (kernel/ridge/tma_box.cu, harness/sets_box.py). Set LM_DATA=<dir> to read another directory.
+Data: bxbox*_<job>_r*.jsonl in LM_DATA (kernel/ridge/tma_box.cu, sets bxbox* in harness/configs.py; see ridge_below_data.py).
 Per key: median over the rounds of a board; tables give median [min, max] over boards.
   cycles per 16 KB (per SM) = n x 16384 x f / (bytes per s)   (f = probe clock of the row, rate = TBs)
 Usage (from analysis/): python ridge_below_box.py"""

@@ -2,7 +2,9 @@
 Sets: wa/w1 (25 x [20 ms burst, 180 ms gap] after reset: measured burst power; 20 ms is below the sustained-limiter delay),
 l1 + wa/w4 (one 500 ms burst after reset: plateau, sustained step, NVML 0x4).
 Burst power = P_idle + (E_launch - P_idle * t_launch) / (25 x 20 ms). E_launch = NVML energy counter over the launch;
-P_idle = counter power of an idle launch of the same length on the same GPU. No fitted value is used."""
+P_idle = counter power of an idle launch of the same length on the same GPU. No fitted value is used.
+n = nA, the SMs that ran (the harness rounds a requested n up to whole clusters: 100 -> 104, 108 -> 112, 130-134 -> 136).
+Rows with the same nA are pooled."""
 import numpy as np
 from lmdata import load, bygpu, wmed, heavy, burst_event, F, ratio, table, h2
 from limits_single_burst import steps
@@ -14,8 +16,8 @@ def w1_power(W):
     def clk(x, y): return lambda r: float(np.median([wmed(r, r['ph_start_ms'][i] + x, r['ph_start_ms'][i] + y) for i in heavy(r)[1:]]))
     def speed(r): return sum(r['ph_batches'][i] for i in heavy(r)) / sum(r['ph_end_ms'][i] - r['ph_start_ms'][i] for i in heavy(r))
     out = {}
-    for n in sorted({int(r['cfg']['n']) for r in R}):
-        X = {d: [r for r in R if int(r['cfg']['n']) == n and r['data'] == d] for d in ('urand', 'zero')}
+    for n in sorted({r['nA'] for r in R}):
+        X = {d: [r for r in R if r['nA'] == n and r['data'] == d] for d in ('urand', 'zero')}
         out[n] = dict(pu=bygpu(X['urand'], pb), pz=bygpu(X['zero'], pb), dip=ratio(bygpu(X['urand'], clk(0, 0.3)), bygpu(X['zero'], clk(0, 0.3))), c0=bygpu(X['urand'], clk(0, 0.3)),
                       plat=ratio(bygpu(X['urand'], clk(2, 20)), bygpu(X['zero'], clk(2, 20))),
                       sp=ratio(bygpu(X['urand'], speed), bygpu(X['zero'], speed)),
@@ -24,8 +26,8 @@ def w1_power(W):
 
 def long_burst(rows):
     out = {}
-    for n in sorted({int(r['cfg']['n']) for r in rows}):
-        X = {d: [r for r in rows if int(r['cfg']['n']) == n and r['data'] == d] for d in ('urand', 'zero')}
+    for n in sorted({r['nA'] for r in rows}):
+        X = {d: [r for r in rows if r['nA'] == n and r['data'] == d] for d in ('urand', 'zero')}
         ev = {d: {id(r): burst_event(r) for r in X[d]} for d in X}
         g = lambda d, f: bygpu(X[d], lambda r: ev[d][id(r)][f])
         late = lambda d: bygpu(X[d], lambda r: wmed(r, r['ph_start_ms'][heavy(r)[0]] + 420, r['ph_start_ms'][heavy(r)[0]] + 480))

@@ -1,11 +1,12 @@
-"""Clock levers (build/schedule), sets qo and qk (jobs in lmdata.JOBS or JOB_QO / JOB_QK).
+"""Clock levers (build/schedule), sets qo, qk and qn (jobs in lmdata.JOBS or JOB_QO / JOB_QK / JOB_QN).
 qo: order after a burst. Gain of the copy-(or chase-)in-slot arm over the FFMA-in-slot arm, T_HFX / T_HXF - 1, per data fill.
 qk: SM split with co-runner X (P chase, F FFMA, C copy). Gain of S<n>-X over Ap-X, T_Ap / T_S - 1, per data fill.
+qn: the same as qk with n = 96 and 112 in one job.
 Cap-attributable part = (1 + urand gain) / (1 + zero gain) - 1. Claimable = same sign on all boards and |value| > 1 %.
 Time per arm = last SM to finish. Medians per board over rounds; cells are median [min, max] over boards."""
 import collections
 import numpy as np
-from lmdata import F, table, h2
+from lmdata import F, job, table, h2
 from schedule_shared_pools import load, per_board, ph
 
 KC, KF, KP = (2, 4), (5, 6), (7, 8)   # copy, FFMA, chase (quota and pool kinds)
@@ -159,6 +160,27 @@ def qk_timeline(s='qk', arms=None):
     print('\nX work units: chase = hops, FFMA = units (4 x 256 FFMA per lane, one warp), copy = bytes (read + write).')
 
 
+def qn():
+    """Set qn (one job): the split gains of S96 and S112 against Ap-X, with the MMA clock of the split (urand)."""
+    R = load('qn')
+    def fn(r):
+        d0, c0 = ph(r, (1, 3))
+        return dict(T=r['total_ms'], Hclk=float(np.median(c0)) if len(c0) else np.nan)
+    M = per_board(R, None, fn)
+    h2(f'qn (job {job("qn")}): gain of the split over Ap-X (%), n = 96 and 112, same job')
+    body = []
+    for x in ('P', 'F', 'C'):
+        for a in ('S96', 'S112'):
+            u, z, cap = gains(M, f'Ap-{x}', f'{a}-{x}')
+            if not u or not z: continue
+            hc = {b: v['Hclk'] for b, v in M[(f'{a}-{x}', 'urand')].items()}
+            body.append([f'{a}-{x}'] + [F(d, '%+.2f') for d in (u, z, cap)] + ['yes' if same(u) else 'no', 'yes' if same(cap) else 'no', F(hc), len(cap)])
+    table(['arm', 'urand %', 'zero %', 'cap-attributable %', 'urand gain claimable', 'cap part claimable', 'MMA clock urand MHz', 'boards'], body)
+
+
+def qn_timeline(): qk_timeline('qn', ('S96', 'S112'))
+
+
 if __name__ == '__main__':
     import sys
-    for s in (sys.argv[1:] or ('qo', 'qo_smodel', 'qk', 'qk_timeline')): globals()[s]()
+    for s in (sys.argv[1:] or ('qo', 'qo_smodel', 'qk', 'qk_timeline', 'qn', 'qn_timeline')): globals()[s]()

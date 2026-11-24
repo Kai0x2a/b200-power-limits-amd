@@ -1,6 +1,6 @@
 // common.cuh: shared host/device helpers for the power-limit microbenchmarks (header only).
-// Sources: burst/burstgemm.cu (green contexts, GPC map, DOMS, probe), refcheck/refclk.cu (normal fill, NVML power,
-// host<->globaltimer offset). Build: nvcc -gencode arch=compute_100a,code=sm_100a -O3 -std=c++17 ... -lnvidia-ml -lcuda
+// Used by kernel/burst.cu and kernel/schedule.cu: green contexts, GPC map, DOMS_A / DOMS_B, clock probe,
+// normal fill, NVML power, host<->globaltimer offset. Build: nvcc -gencode arch=compute_100a,code=sm_100a -O3 -std=c++17 ... -lnvidia-ml -lcuda
 #pragma once
 #include <cuda.h>
 #include <cuda_bf16.h>

@@ -1,13 +1,11 @@
-"""Which SMs share a clock? Set dom (build/clock_domains). Each launch runs MMA (zero data) on one SM; all other SMs run only the
-clock probe. An SM is in the domain of the MMA SM if its clock (clock64 / globaltimer) is below 97 % of the fastest SM.
+"""Which SMs share a clock? Set dom2 (build/clock_domains). Each launch runs MMA (zero data) on one SM; all other SMs run only the
+clock probe. Only the rows of set dom2 are used (set domx can share the job). An SM is in the domain of the MMA SM if its clock (clock64 / globaltimer) is below 97 % of the fastest SM.
 The script checks that the domains are disjoint, cover all SMs, give the same set from each SM in them, and equal DOMS in
 kernel/common.cuh. It also compares them with the cluster groups (a cluster never spans two GPCs). One GPU and one launch per SM
 in each job; JOB_DOM takes a comma-separated list of jobs."""
-import glob, json, os, re, statistics as st
-from lmdata import DIRS, ROOT, h2, table
+import json, os, re, statistics as st
+from lmdata import ROOT, files, h2, table
 
-NOTE = ('The node has 8 B200s. The GPU on PCI bus 43 (00000000:43:00.0) is broken and ran no test, so the map covers the other 7 '
-        'boards.')
 JOBS = os.environ.get('JOB_DOM', '24646').split(',')
 
 
@@ -21,7 +19,7 @@ def cap_doms(v='A'):
 
 if __name__ == '__main__':
     maps = {}
-    for JOB, F in [(j, f) for j in JOBS for d in DIRS for f in sorted(glob.glob(f'{d}/dom*_{j}_r*.jsonl'))]:
+    for JOB, F in [(j, f) for j in JOBS for f in files('dom2', j)]:
         L = [json.loads(l) for l in open(F)]
         e = F[:-6] + '.err'; m = re.search(r'bus=(\S+)', open(e).read()) if os.path.exists(e) else None
         BUS = m.group(1) if m else 'unknown'
@@ -51,4 +49,4 @@ if __name__ == '__main__':
     h2('Same map on every board?')
     ref = {v: sorted(cap_doms(v)) for v in 'AB'}
     table(['job', 'board', 'domains', 'SMs covered', 'map variant'], [[j, b, len(d), len({x for g in d for x in g}), next((v for v in 'AB' if sorted(map(list, d)) == ref[v]), 'neither')] for (j, b), d in maps.items()])
-    print(f'\n{NOTE}')
+    print(f'\nBoards measured: {len(maps)} ({", ".join(b for _, b in maps)}). A board that is not in this list ran no test.')

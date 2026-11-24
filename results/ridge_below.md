@@ -89,7 +89,8 @@ Their numbers trace to the script outputs at the end of each file.
     blocks (`h=`, `hdata=`). Only arms naive and opt. P0 = the `ridge.cu` producer. PT = timer read once per 16 tiles.
     PH = two 64-row boxes (8 KB) per slot. P1D = one 16 KB `cp.async.bulk` per slot. D6 / D3 / D1 = at most 6 / 3 / 1
     loads in flight. Heater blocks run the I = inf MMA loop on a resident tile and lower the chip clock through the cap.
-  - `build/ridge_bx/<tag>` (`kernel/ridge/bx_<tag>.cu`, tags ring, ts, box, mp): copies of `producer_variants.cu` for phase C.
+  - `build/ridge/ring_size`, `tile_timestamps`, `tma_box` and `producer_threads` (`kernel/ridge/<same name>.cu`, tags ring, ts, box, mp):
+    copies of `producer_variants.cu` for phase C.
 - **Codegen checks** (the loop is codegen-sensitive). Before we used a binary, we compared the SASS of the MMA loop and
   the producer loop with the reference, and did an A/B on the same boards in the same job (limit: 1 % per board).
   - `producer_variants.cu` P0 against `ridge.cu`: the MMA loop has the same instructions. The producer loop has a small change of

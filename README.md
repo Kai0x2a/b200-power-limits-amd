@@ -5,7 +5,8 @@ The study finds when the GPU decreases its SM clock during heavy work.
 It also measures the decrease in speed for each limit, and how long the decrease stays after the heavy work stops.
 All work is synthetic. The kernels record the SM clock inside the kernel at 0.1 ms intervals.
 
-Each number in the blog comes from a script in `analysis/` and a result file in `results/` with the same name.
+Each number in the blog comes from a script in `analysis/`. Most scripts have a result file in `results/` with the same name.
+`results/blog_figs.md` gives the numbers that the blog takes from its figures.
 
 ## Layout
 
@@ -15,7 +16,7 @@ Each number in the blog comes from a script in `analysis/` and a result file in 
 | `kernel/burst.cu` | The burst kernel. It plays a schedule of timed phases. Warp 0 issues MMA, warp 1 records the clock, warps 2-7 do light work. |
 | `kernel/schedule.cu` | The schedule kernel. A phase ends when the SM completes a fixed quantity of work, so two schedules of the same work can be compared. |
 | `kernel/clock_domains.cu` | The clock-domain test. It runs MMA on one SM and records the clock of each SM. |
-| `kernel/common.cuh` | Host code for the three kernels above: NVML sampler, device setup, clock-domain map, config parser. |
+| `kernel/common.cuh` | Host code for the burst and schedule kernels: NVML sampler, device setup, clock-domain map, config parser. |
 | `kernel/ridge/` | The ridge-point kernel (`ridge.cu`) and its study copies for the work below the ridge. |
 | `harness/configs.py` | The config sets. The seeds give the same configs as the jobs in `results/`. |
 | `harness/job.sh`, `harness/run.sh` | The Slurm entry and the per-GPU runner. `run.sh` selects the binary from the set name. |
@@ -33,19 +34,43 @@ Each number in the blog comes from a script in `analysis/` and a result file in 
    make && make cfg
    ```
 
-3. Submit one or more config sets from the top directory of the repository:
+3. Submit one or more config sets from the top directory of the repository. Use any partition with a time limit of 30 min or more:
 
    ```
+   mkdir -p logs
    LM_DATA=/scratch/$USER/b200pl/data PY=<python with pynvml> \
-     sbatch -p priority --time=30:00 --gres=gpu:4 -o logs/%j.out harness/job.sh l1 wa
+     sbatch -p main --time=30:00 --gres=gpu:4 -o logs/%j.out harness/job.sh l1 wa
    ```
 
 4. If a GPU in the node is defective, set `SKIP_BUS=<pci bus id>`.
-5. Do the analysis. Each script reads the job number of its set from `lmdata.py`. To use your own job, set `JOB_<SET>`:
+5. Do the analysis. Each script reads the job number of each set from `lmdata.py`. For your own jobs, set `JOB_<SET>` for each set
+   that the script reads (table below). If no file of a set is found, the loader writes a warning.
 
    ```
-   cd analysis && LM_DATA=/scratch/$USER/b200pl/data JOB_L1=<job id> python limits_single_burst.py
+   cd analysis && LM_DATA=/scratch/$USER/b200pl/data JOB_P1=<id> JOB_L1=<id> JOB_WA=<id> JOB_E1S=<id> python limits_single_burst.py
    ```
+
+   | Script | Sets (`JOB_<SET>`) |
+   |---|---|
+   | `limits_single_burst.py` | p1, l1, wa, e1s |
+   | `thresholds_by_sm_count.py`, `domain_clock_spread.py` | l1, wa |
+   | `mma_per_cycle_check.py` | l1, wa, e1s |
+   | `heavy_after_burst.py` | p2, l3, wb |
+   | `light_after_burst.py` | p1, l3, wb |
+   | `short_bursts.py` | t2 |
+   | `light_work_vs_clock.py` | s3 |
+   | `mma_per_cycle_by_sm_count.py` | k |
+   | `duty_cycle.py` | p3 |
+   | `hbm_clock.py` | hm |
+   | `probe_overhead.py` | rul |
+   | `probe_modes.py` | g0 |
+   | `schedule_fixed_quota.py` | q4 |
+   | `schedule_shared_pools.py` | qd, qt |
+   | `schedule_light_corunner.py` | qo, qk, qn |
+   | `clock_domains.py` | dom2 (`JOB_DOM`) |
+   | `cross_domain_throttle.py` | cdx |
+   | `ridge*.py` | the ridge and below-ridge sets (see `results/ridge_one.md` and `results/ridge_below.md`) |
+   | `blog_figs.py` | t2, s3, l1, wa, q4, qt, ridge_one_a/b, bxmp_one_a/b |
 
 The data (about 4 GB with the clock traces) is not in this repository.
 Before each launch of the burst kernel, the GPU is idle for 2 s. If 0x4 is set before the launch starts, the analysis does not use that launch.
@@ -84,7 +109,7 @@ Before each launch of the burst kernel, the GPU is idle for 2 s. If 0x4 is set b
 | `replication_*.md` (results only) | 1, 2 | Reruns of the SM-count and after-burst sets on more boards. |
 | `duty_cycle.py` | - | The cost of the same 10 % duty cycle at four burst lengths. |
 | `hbm_clock.py` | - | The HBM clock under the cap. It does not change. |
-| `blog_figs.py` | all | The figures of the blog (`results/fig/blog/`) and the light-work table of blog section 5 (`results/blog_figs.md`). |
+| `blog_figs.py` | all | The figures of the blog (`results/fig/blog/`) and the numbers that the blog takes from them (`results/blog_figs.md`). |
 | `smoke_check.py`, `qz_check.py` | - | Smoke checks of new kernel features before a full job. |
 
 ## Clock domains (question 5)

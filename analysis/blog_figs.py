@@ -4,14 +4,14 @@ Run:  cd analysis && LM_DATA=/scratch/$USER/b200pl/data python blog_figs.py
 Jobs: t2 = 24635 (results/short_bursts.md), s3 = 24636 (light work after a burst). Ridge figures: kernel/ridge/ridge.cu
 arm opt, set ridge_one (job 25160, all I in one job; this script sets RIDGE_SET=one), via ridge.py curve() (results/ridge_one.md).
 Schedule figure: the tables in results/schedule_fixed_quota.md and results/schedule_shared_pools.md."""
-import io, os, re, sys, collections, contextlib, textwrap
+import os, sys, collections
 import numpy as np
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from lmdata import load, bygpu, wmed
+from lmdata import load, bygpu, wmed, smooth
 os.environ.setdefault("RIDGE_SET", "one")   # ridge figures: set ridge_one (job 25160)
 import ridge
 
@@ -164,10 +164,53 @@ def fig_vs_max():
     ax.set_xlim(15, 105); ax.set_ylim(93.5, 100.6)
     ax.set_xlabel('length of the heavy burst (ms)'); ax.set_ylabel('FFMA throughput, % of max')
     legend(ax)
+    r148, r112 = rested_ffma(148), rested_ffma(112)
     save(fig, f'{SUB2}/v2_throughput_vs_max.png', 'FFMA throughput in the 150 ms after a heavy burst, as a percent of the max throughput.',
-         ['* Max: the same FFMA on a rested GPU, with no cap (60.5 TFLOP/s on 148 SMs, 45.7 on 112 SMs).',
+         [f'* Max: the same FFMA on a rested GPU, with no cap ({r148:.1f} TFLOP/s on 148 SMs, {r112:.1f} on 112 SMs).',
           'Note: FFMA does not read data from memory. It does its operations on registers with fixed values from the kernel,',
           'so random data and zero data do not apply to it.'])
+
+
+def rested_ffma(n):
+    """FFMA rate on a rested GPU (t2fref: 150 ms of FFMA after 50 ms idle), TFLOP/s, median over boards. ph_light = FLOP in the phase."""
+    v = bygpu([r for r in T2 if r['name'] == 't2fref' and r['nA'] == n], lambda r: r['ph_light'][1] / (r['ph_end_ms'][1] - r['ph_start_ms'][1]) * 1e-9)
+    return float(np.median(list(v.values())))
+
+
+def fall_time(t, x):
+    """First t >= 10 ms where the 1 ms running mean of the clock is more than 40 MHz below the run's own 5-15 ms level; nan if none."""
+    lvl = np.nanmedian(x[(t >= 5) & (t < 15)]); j = np.where((t >= 10) & (smooth(x, 10) < lvl - 40))[0]
+    return t[j[0]] if len(j) else np.nan
+
+
+def blog_numbers():
+    """The numbers of blog sections 4-6 that the figures show (set t2): recovery times, single-run statistics, gap cost."""
+    print('\nBursts on 148 SMs, random data, then idle (16 runs per burst length). Back to max = t_back (clock >= 1950 MHz to the end of the record).')
+    print('Fall = fall_time (1 ms mean more than 40 MHz below the 5-15 ms level of the same run, from 10 ms on).\n')
+    print('| burst ms | back to max, median of runs (ms) | back to max, single runs (ms) | runs back later than 10 ms (ms) | median clock 1-4 ms after the end (MHz) | median clock, last 5 ms of the burst (MHz) | no fall | fall before the end | fall after the end (ms after the start) |')
+    print('|---|---|---|---|---|---|---|---|---|')
+    allb = []
+    for T in (20, 40, 50, 60, 100):
+        t, X, rs = runs(T); u = np.nanmedian(X, 0)
+        back = np.array([t_back(t, x, T) for x in X]); fall = np.array([fall_time(t, x) for x in X])
+        if T in (40, 60, 100): allb += list(back)
+        late = sorted(back[back > 10]); after = sorted(fall[fall >= T])
+        print(f'| {T} | {np.nanmedian(back):.1f} | {np.nanmin(back):.0f}-{np.nanmax(back):.0f} | {", ".join(f"{v:.0f}" for v in late) or "-"} | '
+              f'{np.nanmedian(u[(t >= T + 1) & (t < T + 4)]):.0f} | {np.nanmedian(u[(t >= T - 5) & (t < T)]):.0f} | {int(np.sum(np.isnan(fall)))} | '
+              f'{int(np.sum(fall < T))} | {len(after)}' + (f' ({after[0]:.0f}-{after[-1]:.0f})' if after else '') + ' |')
+    print(f'\nBack to max, single runs after bursts of 40, 60 and 100 ms: {np.nanmin(allb):.0f}-{np.nanmax(allb):.0f} ms.')
+    t, X, rs = runs(20); back = np.array([t_back(t, x, 20) for x in X])
+    print('20 ms burst, runs back later than 10 ms: lowest clock after the burst ' + ', '.join(f'{np.nanmin(x[t >= 21]):.0f} MHz ({b:.0f} ms)' for x, b in zip(X, back) if b > 10) + '.')
+    print(f'Rested FFMA (t2fref): {rested_ffma(148):.1f} TFLOP/s on 148 SMs, {rested_ffma(112):.1f} TFLOP/s on 112 SMs (median over boards).')
+    print('\n10 x (30 ms MMA, gap g), random data: time for the MMA work that takes 300 ms with zero data (no cap).')
+    print('MMA time = 300 ms x (zero-data batches / random-data batches), median over boards. Total = MMA time + 9 gaps.\n')
+    print('| gap ms | zero / random batches | MMA time ms | total ms |'); print('|---|---|---|---|')
+    hb = lambda r: sum(r['ph_batches'][i] for i, k in enumerate(r['ph_kind']) if k == 1)
+    for g in sorted({int(r['cfg']['g']) for r in T2 if r['name'] == 't2b'}):
+        rows = [r for r in T2 if r['name'] == 't2b' and int(r['cfg']['g']) == g]
+        u = bygpu([r for r in rows if r['data'] == 'urand'], hb); z = bygpu([r for r in rows if r['data'] == 'zero'], hb)
+        q = float(np.median([z[b] / u[b] for b in u if b in z]))
+        print(f'| {g} | {q:.3f} | {300 * q:.0f} | {300 * q + 9 * g:.0f} |')
 
 
 # ---------------- Ridge (kernel/ridge/ridge.cu, arm opt, n = 148): per board median over 2 rounds; median and range over 3 boards
@@ -301,41 +344,38 @@ def fig_power():
     save(fig, f'{SUB5}/power_vs_intensity.png', 'Board power at each arithmetic intensity, with random data and with zero data.', [POWER_STAR])
 
 
-RES = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'results')
 SUB6 = 'scheduling'
 os.makedirs(os.path.join(OUT, SUB6), exist_ok=True)
 
 
-def md_rows(fname, first, ncols=None):
-    """Rows (lists of cells) of a markdown table in results/<fname>, from the row whose first cell starts with `first`
-    to the end of that table."""
-    out, on = [], False
-    for l in open(os.path.join(RES, fname)):
-        if l.startswith('|'):
-            c = [x.strip() for x in l.strip().strip('|').split('|')]
-            if c[0].startswith(first) and (ncols is None or len(c) == ncols): on = True
-            if on and not set(l.strip()) <= set('|- '): out.append(c)
-        elif on: break
-    return out
+def pct(a, x):
+    """Speed-up T_a / T_x - 1 in %, per board (a, x: board -> per-board median time), as (median, min, max) over boards."""
+    v = [100 * (a[b] / x[b] - 1) for b in a if b in x]
+    return float(np.median(v)), min(v), max(v)
 
 
 def fig_schedules():
-    """B2: time saved against the sequential schedule (all MMA, then all copy), random data against zero data."""
-    q4 = {}
-    for l in open(os.path.join(RES, 'schedule_fixed_quota.md')):   # first (hr=none) speed-up table: second cell is a signed %
-        c = [x.strip() for x in l.strip().strip('|').split('|')]
-        if l.startswith('|') and len(c) > 2 and c[1][:1] in '+-' and c[0] not in q4: q4[c[0]] = c
-    qt = {r[0].split(' ')[0]: r for r in md_rows('schedule_shared_pools.md', 'B10')}
-    qs = {r[0]: r for r in md_rows('schedule_shared_pools.md', 'S96')}
-    arms = [('MMA chunks with idle gaps', q4['D40'][1], q4['D40'][2]),
-            ('chunks of 40 ms, copy between', q4['B40'][1], q4['B40'][2]),
-            ('chunks of 20 ms, copy between', q4['B20'][1], q4['B20'][2]),
-            ('chunks of 10 ms, copy between', qt['B10'][1], qt['B10'][2]),
-            ('SM split: 128 MMA + 20 copy', qs['S128'][1], qs['S128'][2]),
-            ('SM split: 112 MMA + 36 copy', qs['S112'][1], qs['S112'][2]),
-            ('SM split: 96 MMA + 52 copy', qs['S96'][1], qs['S96'][2])]
+    """B2: time saved against the sequential schedule (all MMA, then all copy), random data against zero data.
+    Sets q4 (schedule_fixed_quota.py, hr=none) and qt (schedule_shared_pools.py); the same speed-ups as the tables of those scripts."""
+    import schedule_fixed_quota as sfq, schedule_shared_pools as ssp
+    q4 = collections.defaultdict(lambda: collections.defaultdict(list))
+    for r in sfq.load():
+        if r['hr'] == 'none': q4[(r['arm'], r['data'])][r['gpu']].append(r['total_ms'])
+    q4 = {k: {b: float(np.median(v)) for b, v in bb.items()} for k, bb in q4.items()}
+    qt = {k: {b: v['T'] for b, v in bb.items()} for k, bb in ssp.per_board(ssp.load('qt'), None, lambda r: dict(T=r['total_ms'])).items()}
+    g = lambda M, ref, arm: [pct(M[(ref, d)], M[(arm, d)]) for d in ('urand', 'zero')]
+    arms = [('MMA chunks with idle gaps', *g(q4, 'A', 'D40')),
+            ('chunks of 40 ms, copy between', *g(q4, 'A', 'B40')),
+            ('chunks of 20 ms, copy between', *g(q4, 'A', 'B20')),
+            ('chunks of 10 ms, copy between', *g(qt, 'A', 'B10')),
+            ('SM split: 128 MMA + 20 copy', *g(qt, 'Ap', 'S128')),
+            ('SM split: 112 MMA + 36 copy', *g(qt, 'Ap', 'S112')),
+            ('SM split: 96 MMA + 52 copy', *g(qt, 'Ap', 'S96'))]
+    print('\nSchedule figure: speed-up against the sequential schedule, % (median [min, max] over boards):')
+    print('| arm | random data | zero data |'); print('|---|---|---|')
+    for a in arms: print(f'| {a[0]} | ' + ' | '.join(f'{m:+.1f} [{lo:+.1f}, {hi:+.1f}]' for m, lo, hi in a[1:]) + ' |')
     y = np.arange(len(arms))[::-1]; h = 0.36
-    U = np.array([num(a[1]) for a in arms]); Z = np.array([num(a[2]) for a in arms])
+    U = np.array([a[1] for a in arms]); Z = np.array([a[2] for a in arms])
     fig, ax = plt.subplots(figsize=(8.6, 4.4))
     ax.barh(y + h / 2, Z[:, 0], height=h, color=INK2, alpha=0.55, label='zero data (no cap)')
     ax.barh(y - h / 2, U[:, 0], height=h, color=BLUE, label='random data (cap)')
@@ -347,9 +387,12 @@ def fig_schedules():
 
 
 def fig_sm_count():
-    """B3: clock with random data / clock with zero data, in the fast plateau (2-10 ms) and late in a 500 ms burst (420-480 ms), by SM count."""
-    rows = md_rows('thresholds_by_sm_count.md', '96', ncols=7)
-    n = np.array([int(r[0]) for r in rows]); F = np.array([num(r[2]) for r in rows]); S = np.array([num(r[4]) for r in rows])
+    """B3: clock with random data / clock with zero data, in the fast plateau (2-10 ms) and late in a 500 ms burst (420-480 ms), by SM count.
+    n = the SMs that ran (thresholds_by_sm_count.long_burst; sets l1 and wa/w4)."""
+    from thresholds_by_sm_count import long_burst
+    L = long_burst(load('l1') + [r for r in load('wa') if r['name'] == 'w4'])
+    st = lambda d: (float(np.median(list(d.values()))), min(d.values()), max(d.values()))
+    n = np.array(sorted(L)); F = np.array([st(L[k]['plat']) for k in n]); S = np.array([st(L[k]['late']) for k in n])
     fig, ax = plt.subplots(figsize=(8.2, 4.2))
     for A, c, lab in ((F, YELLOW, 'fast plateau (2-10 ms)'), (S, AQUA, 'sustained limit (420-480 ms)')):
         ax.errorbar(n, 100 * A[:, 0], yerr=[100 * (A[:, 0] - A[:, 1]), 100 * (A[:, 2] - A[:, 0])], color=c, marker='o', ms=5, lw=1.8, elinewidth=1, label=lab)
@@ -423,9 +466,5 @@ def fig_light_vs_clock():
     save(fig, f'{SUB4}/speed_vs_clock.png', 'Light work on all SMs after a heavy burst of 30, 100 or 500 ms. One marker for each GPU and time window.')
 
 
-def num(c):
-    m = re.match(r'\s*([-+\d.]+)\s*(?:\[([-+\d.]+),\s*([-+\d.]+)\])?', c); v = [float(x) for x in m.groups() if x is not None]
-    return (v[0], v[0], v[0]) if len(v) == 1 else (v[0], v[1], v[2])
-
 if __name__ == '__main__':
-    fig_bursts(); fig_three_phases(); fig_recovery(); fig_lasting(); fig_vs_max(); fig_timer(); fig_light_vs_clock(); fig_ridge(); fig_roofline(True); fig_roofline(False); fig_roof_gap(); fig_roof_share(); fig_power(); fig_schedules(); fig_sm_count()
+    blog_numbers(); fig_bursts(); fig_three_phases(); fig_recovery(); fig_lasting(); fig_vs_max(); fig_timer(); fig_light_vs_clock(); fig_ridge(); fig_roofline(True); fig_roofline(False); fig_roof_gap(); fig_roof_share(); fig_power(); fig_schedules(); fig_sm_count()

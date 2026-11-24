@@ -6,7 +6,7 @@ clock domain), series 8 = all SMs; quantity 0 = SM clock (MHz, from clock64 / gl
 If a trace path does not exist, the loader looks for it in $LM_TRACES/<job>/.
 Only rows with reset_ok (no NVML 0x4 before the launch) are kept. Per-GPU values are medians over events;
 tables give median [min, max] over GPUs. No fitted or extrapolated value is used."""
-import collections, glob, json, os
+import collections, glob, json, os, sys
 import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -29,22 +29,29 @@ def _trace(path, jb):
     return alt if os.path.exists(alt) else path
 
 
+def files(kind, jb):
+    """The jsonl files of set <kind> and job <jb> in LM_DATA. Warns on stderr when there is none."""
+    fs = [f for d in DIRS for f in sorted(glob.glob(f'{d}/{kind}_{jb}_r*.jsonl'))]
+    if not fs:
+        print(f'warning: no {kind}_{jb}_r*.jsonl in LM_DATA={":".join(DIRS)} (set JOB_{kind.upper()}=<job id>)', file=sys.stderr)
+    return fs
+
+
 def load(kind, jb=None):
     jb = jb or job(kind); rows = []
-    for d in DIRS:
-        for f in sorted(glob.glob(f'{d}/{kind}_{jb}_r*.jsonl')):
-            rk = int(f.rsplit('_r', 1)[1].split('.')[0])
-            cf = f[:-6] + '.cfg'
-            cfg = [l.split() for l in open(cf if os.path.exists(cf) else f'{ROOT}/cfg/{kind}_r{rk}.txt')]
-            for l in open(f):
-                r = json.loads(l)
-                if not r['reset_ok']: continue
-                r['gpu'] = r['bus'][5:7]; r['rank'] = rk
-                r['cfg'] = dict(t.split('=', 1) for t in cfg[r['idx']])
-                r['tr'] = np.fromfile(_trace(r['trace'], jb), dtype=np.float32).reshape(9, 2, r['nbin'])
-                r['t'] = (np.arange(r['nbin']) + 0.5) * r['bin_us'] * 1e-3
-                r['ph_end_ms'] = r['ph_start_ms'][1:] + [r['total_ms']]
-                rows.append(r)
+    for f in files(kind, jb):
+        rk = int(f.rsplit('_r', 1)[1].split('.')[0])
+        cf = f[:-6] + '.cfg'
+        cfg = [l.split() for l in open(cf if os.path.exists(cf) else f'{ROOT}/cfg/{kind}_r{rk}.txt')]
+        for l in open(f):
+            r = json.loads(l)
+            if not r['reset_ok']: continue
+            r['gpu'] = r['bus'][5:7]; r['rank'] = rk
+            r['cfg'] = dict(t.split('=', 1) for t in cfg[r['idx']])
+            r['tr'] = np.fromfile(_trace(r['trace'], jb), dtype=np.float32).reshape(9, 2, r['nbin'])
+            r['t'] = (np.arange(r['nbin']) + 0.5) * r['bin_us'] * 1e-3
+            r['ph_end_ms'] = r['ph_start_ms'][1:] + [r['total_ms']]
+            rows.append(r)
     return rows
 
 
