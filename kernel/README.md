@@ -38,6 +38,9 @@ This file tells how the kernels make their load, where the clock probe is, and h
   - `T`: `tcgen05.ld` reads from tensor memory.
   - `L`: `ld.global.cg` reads from a 32 MB set that stays in L2.
   - `P`: a pointer chase. One dependent HBM chain for each warp, over 2 GB.
+  - `V`: GEMV on a bf16 W of 8 GB (the copy source buffer, so HBM-resident and memory-bound). A warp step is one row of W (4096 bf16 = 8 KB): 16 `ld.global.cg.v4` loads, FMA with x (4096 bf16 in shared memory, loaded once), fp32 accumulate, shuffle reduce. The row sums go to a sink. Units are bytes of W read.
+  - `W`: the same GEMV on the first 32 MB of W, which stays in L2. Units are bytes of W read.
+  - W is random nonzero bf16 (|v| in [0.5,1)), filled on the device at setup, and it does not depend on `data=`. `data=` sets only the MMA tiles.
 - Each warp counts its work units. Units per ms give the light-work speed.
 - `hr=none` stops the FFMA chain of the clock probe on all SMs, also on the tracer SMs. The probe still records the clock.
 

@@ -13,6 +13,7 @@
 //   pat=<tokens>  tokens comma-separated: H<ms> (heavy), G<ms> (gap), <k>xH<ms>:G<ms> (k periods)
 //   L3 light phases (warps 2-7 of every CTA = workers; the ruler follows the gap mode in them):
 //     C<ms> HBM copy (16 x 512 B per warp step, ld.cg/st.cs over 2 x 8 GB; DRAM-bound, checked with ncu), F<ms> FFMA (4 independent chains per lane),
+//     V<ms> GEMV on an 8 GB bf16 W (HBM-resident, memory-bound), W<ms> GEMV on a 32 MB W (L2-resident): one 8 KB row per warp step, x in smem, fp32 FMA; units = bytes of W read.
 //     M<ms> medium MMA: the heavy loop on mk= SMs only (spread over the 8 clock domains), others idle.
 //   The P1-P3 data came from an earlier build of this file with NT = 128 and no worker warps (same MMA and ruler loops).
 // Output: one JSON row per trial on stdout; binned traces (float32, [9 series][2 quantities][nbins]: 8 domains + all SMs,
@@ -27,8 +28,10 @@ using namespace cap;
 constexpr int NT = 256, BBYTES = 32768, ABYTES = 16384, SMEM_BYTES = 200 * 1024;
 constexpr int MAXPH = 4096, PHS = 5;          // per (SM, phase): batches, batches in first 2 ms, first batch gt, last batch gt, light work units
 constexpr int REC = 3;                        // ring record: gt, clock64, fma count
-enum { K_GAP = 0, K_HEAVY = 1, K_COPY = 2, K_FFMA = 3, K_MED = 4, K_SMEM = 5, K_TMEM = 6, K_L2 = 7, K_CHASE = 8 };
+enum { K_GAP = 0, K_HEAVY = 1, K_COPY = 2, K_FFMA = 3, K_MED = 4, K_SMEM = 5, K_TMEM = 6, K_L2 = 7, K_CHASE = 8, K_GEMV_L = 9, K_GEMV_S = 10 };
 constexpr size_t L2BYTES = 32ull << 20;   // L2-hit read set (first 32 MB of the copy source)
+constexpr int GV_ROW = 8192;               // GEMV: one row of W = 4096 bf16 = 8 KB; x (4096 bf16) sits in shared memory at GV_XOFF (above the S region 64-128 KB)
+constexpr uint32_t GV_XOFF = 131072;
 constexpr u64 CH_LINES = 1ull << 24;       // pointer chase: 2^24 lines of 128 B = 2 GB, full-period LCG chain
 constexpr size_t CBYTES = 8ull << 30;   // copy buffer bytes (each of src, dst); 8 GB so the copy is DRAM-bound (with 512 MB buffers ncu showed part of the traffic served from L2)
 enum { G_DENSE = 0, G_SPARSE = 1, G_QUIET = 2 };
@@ -51,6 +54,7 @@ __global__ void __launch_bounds__(NT, 1) burst_kernel(const __grid_constant__ Pa
   const unsigned seed = hash32(b * 1000003u + 12345u);
   for (int i = tid; i < BBYTES; i += NT) { unsigned short v = bf16_bits(i >> 1, p.data, p.sd, seed); Bs[i] = (i & 1) ? (v >> 8) : (v & 0xff); }
   for (int i = tid; i < ABYTES; i += NT) { unsigned short v = bf16_bits(i >> 1, p.data, p.sd, seed ^ 0x5bd1e995u); As[i] = (i & 1) ? (v >> 8) : (v & 0xff); }
+  for (int i = tid; i < GV_ROW / 2; i += NT) *(unsigned short*)(smem + GV_XOFF + 2 * i) = bf16_bits(i, D_URAND, 0.f, 0x2c1b3c6du);   // GEMV x vector (random nonzero bf16)
   fence_proxy_async_smem();
   if (tid == 0) {
     mbar_init(&bar[0], 1); mbar_init(&bar[1], 1); mbar_init(&fin, 1); fence_mbar_init();
@@ -123,7 +127,7 @@ __global__ void __launch_bounds__(NT, 1) burst_kernel(const __grid_constant__ Pa
   }
   else {   // workers (warps 2-7): light work in C and F phases, sleep otherwise
     const int wt = tid - 64, nw = NT - 64; const size_t gid = (size_t)b * nw + wt, gstride = (size_t)p.n * nw, nv = CBYTES / 16;
-    const int gw = b * (nw / 32) + (w - 2), gnw = p.n * (nw / 32); u64 it = 0; (void)gid; (void)gstride; (void)nv; float f0 = 1.f + tid * 1e-3f, f1 = f0 + .1f, f2 = f0 + .2f, f3 = f0 + .3f; const float a = 0.999999f, bb = 1e-6f;
+    const int gw = b * (nw / 32) + (w - 2), gnw = p.n * (nw / 32); u64 it = 0; float gy = 0.f; (void)gid; (void)gstride; (void)nv; float f0 = 1.f + tid * 1e-3f, f1 = f0 + .1f, f2 = f0 + .2f, f3 = f0 + .3f; const float a = 0.999999f, bb = 1e-6f;
     int ph = 0; u64 edge = t0 + (u64)p.ph_end[0]; int kind = p.ph_kind[0]; u64 cnt = 0; uint32_t chi = 0;
     for (;;) {
       const u64 now = gt();
@@ -171,6 +175,25 @@ __global__ void __launch_bounds__(NT, 1) burst_kernel(const __grid_constant__ Pa
           asm volatile("ld.global.cg.v4.u32 {%0,%1,%2,%3}, [%4];" : "=r"(x0), "=r"(x1), "=r"(x2), "=r"(x3) : "l"(src + off)); acc ^= x0 ^ x1 ^ x2 ^ x3; }
         if (acc == 0x9e3779b9u) p.sink[b] = (float)acc;
         it++; cnt += 16ull * 512;
+      } else if (kind == K_GEMV_L || kind == K_GEMV_S) {   // y[row] = W[row,:] . x, one 8 KB row of bf16 W per warp step (16 x 512 B ld.global.cg.v4), x from smem, fp32 FMA, shuffle reduce; cnt = bytes of W read
+        const u64 rmask = (kind == K_GEMV_L ? CBYTES : L2BYTES) / GV_ROW - 1;   // W = the copy source (8 GB) or its first 32 MB (L2-resident)
+        const uint8_t* wrow = (const uint8_t*)p.csrc + (((u64)gw + it * (u64)gnw) & rmask) * GV_ROW + lane * 16; const uint32_t xb = smem_u32(smem) + GV_XOFF + lane * 16;
+        uint4 v[16];
+#pragma unroll
+        for (int j = 0; j < 16; j++) asm volatile("ld.global.cg.v4.u32 {%0,%1,%2,%3}, [%4];" : "=r"(v[j].x), "=r"(v[j].y), "=r"(v[j].z), "=r"(v[j].w) : "l"(wrow + j * 512));
+        float g0 = 0.f, g1 = 0.f, g2 = 0.f, g3 = 0.f;
+#pragma unroll
+        for (int j = 0; j < 16; j++) { uint32_t x0, x1, x2, x3;
+          asm volatile("ld.shared.v4.u32 {%0,%1,%2,%3}, [%4];" : "=r"(x0), "=r"(x1), "=r"(x2), "=r"(x3) : "r"(xb + j * 512));
+          g0 = fmaf(__uint_as_float(v[j].x << 16), __uint_as_float(x0 << 16), g0); g0 = fmaf(__uint_as_float(v[j].x & 0xffff0000u), __uint_as_float(x0 & 0xffff0000u), g0);
+          g1 = fmaf(__uint_as_float(v[j].y << 16), __uint_as_float(x1 << 16), g1); g1 = fmaf(__uint_as_float(v[j].y & 0xffff0000u), __uint_as_float(x1 & 0xffff0000u), g1);
+          g2 = fmaf(__uint_as_float(v[j].z << 16), __uint_as_float(x2 << 16), g2); g2 = fmaf(__uint_as_float(v[j].z & 0xffff0000u), __uint_as_float(x2 & 0xffff0000u), g2);
+          g3 = fmaf(__uint_as_float(v[j].w << 16), __uint_as_float(x3 << 16), g3); g3 = fmaf(__uint_as_float(v[j].w & 0xffff0000u), __uint_as_float(x3 & 0xffff0000u), g3); }
+        float y = (g0 + g1) + (g2 + g3);
+#pragma unroll
+        for (int o = 16; o; o >>= 1) y += __shfl_xor_sync(0xffffffffu, y, o);
+        gy += y;   // y of every row of this warp is summed into gy (a sink; checked after the loop)
+        it++; cnt += GV_ROW;
       } else if (kind == K_CHASE) {   // one dependent HBM chain per warp (lane 0), 8 hops per step over 2 GB; cnt = hops
         if (it == 0) chi = (uint32_t)(hash32((unsigned)gw * 2654435761u + 99u) & (CH_LINES - 1));
         if (lane == 0) {
@@ -191,6 +214,7 @@ __global__ void __launch_bounds__(NT, 1) burst_kernel(const __grid_constant__ Pa
     }
     if (cnt && lane == 0) atomicAdd((unsigned long long*)(p.phs + ((u64)b * MAXPH + ph) * PHS + 4), (unsigned long long)cnt);
     if (f0 + f1 + f2 + f3 == 12345.f) p.sink[b] = f0;
+    if (lane == 0 && gy == 12345.f) p.sink[b] = gy;
   }
   __syncwarp();
   tc_fence_before(); __syncthreads(); tc_fence_after();
@@ -211,7 +235,7 @@ template <class T> static std::string jarr(const std::vector<T>& v, const char* 
 // pattern: "G50,H100,G1000" or "G50,500xH1:G9,G100"; ms values may be fractional
 static bool parse_pat(const std::string& s, std::vector<long long>& ends, std::vector<int>& kinds, bool merge = true) {
   ends.clear(); kinds.clear(); long long t = 0;
-  auto add = [&](char k, double ms) { if (ms <= 0) return; t += (long long)(ms * 1e6 + 0.5); ends.push_back(t); kinds.push_back(k == 'H' ? K_HEAVY : k == 'C' ? K_COPY : k == 'F' ? K_FFMA : k == 'M' ? K_MED : k == 'S' ? K_SMEM : k == 'T' ? K_TMEM : k == 'L' ? K_L2 : k == 'P' ? K_CHASE : K_GAP); };
+  auto add = [&](char k, double ms) { if (ms <= 0) return; t += (long long)(ms * 1e6 + 0.5); ends.push_back(t); kinds.push_back(k == 'H' ? K_HEAVY : k == 'C' ? K_COPY : k == 'F' ? K_FFMA : k == 'M' ? K_MED : k == 'S' ? K_SMEM : k == 'T' ? K_TMEM : k == 'L' ? K_L2 : k == 'P' ? K_CHASE : k == 'V' ? K_GEMV_L : k == 'W' ? K_GEMV_S : K_GAP); };
   std::stringstream ss(s); std::string tok;
   while (std::getline(ss, tok, ',')) {
     auto x = tok.find('x');
@@ -220,7 +244,7 @@ static bool parse_pat(const std::string& s, std::vector<long long>& ends, std::v
       if (c == std::string::npos) return false;
       const std::string A = body.substr(0, c), B = body.substr(c + 1);
       for (int i = 0; i < k; i++) { add(A[0], atof(A.c_str() + 1)); add(B[0], atof(B.c_str() + 1)); }
-    } else if (!tok.empty() && strchr("HGCFMSTLP", tok[0])) add(tok[0], atof(tok.c_str() + 1));
+    } else if (!tok.empty() && strchr("HGCFMSTLPVW", tok[0])) add(tok[0], atof(tok.c_str() + 1));
     else return false;
   }
   if (!merge) return !ends.empty() && (int)ends.size() <= MAXPH;

@@ -591,6 +591,19 @@ def rep(seed):
     return rounds(it, 8, seed)
 
 
+# gv_smoke: GEMV light work (V = 8 GB bf16 W in HBM, W = 32 MB W in L2) as in s3: rested (B = 0), after a 100 ms urand burst, zero-data control.
+# Light windows 0-20 / 20-50 / 50-100 ms (LX). Plus the plain pattern G50,H100,<x>150.
+def gv_smoke(seed):
+    it = []
+    for x in ('V', 'W'):
+        it.append(f'name=gvs X={x} B=0 n=148 pat=G50,{LX(x)},G200 gap=quiet data=urand')
+        it.append(f'name=gvs X={x} B=100 n=148 pat=G50,H100,{LX(x)},G200 gap=quiet data=urand')
+        it.append(f'name=gvs X={x} B=100 n=148 pat=G50,H100,{LX(x)},G200 gap=quiet data=zero')
+        it.append(f'name=gvp X={x} n=148 pat=G50,H100,{x}150 gap=sparse data=urand')
+        it.append(f'name=gvp X={x} n=148 pat=G50,H100,{x}150 gap=sparse data=zero')
+    return rounds(it, 3, seed)
+
+
 def ridge_one_a(seed): return rounds(_ro(), 1, seed)
 def ridge_one_b(seed): return rounds(_ro(), 1, seed + 1000)
 def bxmp_one_a(seed): return rounds(_bo(), 1, seed)
@@ -613,7 +626,7 @@ SETS = {'p1': (p1, 10), 'p2': (p2, 20), 'p3': (p3, 30), 'l1': (l1, 40), 'l3': (l
         'bxmp_smoke': (bxmp_smoke, 750), 'bxmp': (bxmp, 760), 'bxmp_ref': (bxmp_ref, 770),
         'bxmp_ridge_smoke': (bxmp_ridge_smoke, 775), 'bxmp_ridge': (bxmp_ridge, 780), 'below_ridgeref': (below_ridgeref, 790),
         'bxmp_rrza': (bxmp_rrza, 800), 'below_rrza': (below_rrza, 800), 'bxmp_rrzb': (bxmp_rrzb, 800), 'below_rrzb': (below_rrzb, 800),
-        'ridge_one_a': (ridge_one_a, 810), 'ridge_one_b': (ridge_one_b, 810), 'bxmp_one_a': (bxmp_one_a, 820), 'bxmp_one_b': (bxmp_one_b, 820), 'rep': (rep, 830)}
+        'ridge_one_a': (ridge_one_a, 810), 'ridge_one_b': (ridge_one_b, 810), 'bxmp_one_a': (bxmp_one_a, 820), 'bxmp_one_b': (bxmp_one_b, 820), 'rep': (rep, 830), 'gv_smoke': (gv_smoke, 840)}
 
 if __name__ == '__main__':
     os.makedirs(D, exist_ok=True)
