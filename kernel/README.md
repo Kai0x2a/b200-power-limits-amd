@@ -40,6 +40,11 @@ This file tells how the kernels make their load, where the clock probe is, and h
   - `P`: a pointer chase. One dependent HBM chain for each warp, over 2 GB.
   - `V`: GEMV on a bf16 W of 8 GB (the copy source buffer, so HBM-resident and memory-bound). A warp step is one row of W (4096 bf16 = 8 KB): 16 `ld.global.cg.v4` loads, FMA with x (4096 bf16 in shared memory, loaded once), fp32 accumulate, shuffle reduce. The row sums go to a sink. Units are bytes of W read.
   - `W`: the same GEMV on the first 32 MB of W, which stays in L2. Units are bytes of W read.
+  - `Y`, `Z`: the same GEMV (Y: 8 GB W, Z: 32 MB W) fed by a TMA ring, as in `kernel/ridge`. Lane 0 of warps 2 and 3 (two producers,
+    see `results/ridge_below.md`) issue 16 KB `cp.async.bulk` loads (2 rows) into 8 slots at smem 64-192 KB; warps 4-7 take the rows
+    (x in registers, fp32 FMA, shuffle reduce). Each CTA owns 1/n of W and walks it in order, so no CTA reads the rows of another
+    (`results/gemv_smoke.md`: with one global order the CTAs drift into L2-sharing convoys after 100-300 ms). Y reads at the HBM read rate.
+  - x of V/W/Y/Z is at smem 48-56 KB (above the MMA tiles; it was at 128 KB before the TMA ring).
   - W is random nonzero bf16 (|v| in [0.5,1)), filled on the device at setup, and it does not depend on `data=`. `data=` sets only the MMA tiles.
 - Each warp counts its work units. Units per ms give the light-work speed.
 - `hr=none` stops the FFMA chain of the clock probe on all SMs, also on the tracer SMs. The probe still records the clock.
