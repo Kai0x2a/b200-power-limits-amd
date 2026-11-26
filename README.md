@@ -94,6 +94,7 @@ Before each launch of the burst kernel, the GPU is idle for 2 s. If 0x4 is set b
 | `light_after_burst.py` | 2 | The speed of light work (FFMA, DRAM-bound copy) after a burst. |
 | `short_bursts.py` | 1, 2 | The clock after bursts of 20-100 ms, FFMA after a burst, and ten 30 ms bursts with idle gaps. |
 | `light_work_vs_clock.py` | 2 | Six kinds of light work after a burst, against the clock ratio. |
+| `gemv_smoke.py` | 2 | GEMV light work (V: 8 GB W in HBM, W: 32 MB W in L2) after a burst, and the MMA-loop A/B check of the GEMV commit (`results/gemv_smoke.md`). |
 | `mma_per_cycle_by_sm_count.py` | 1 | MMA work per SM per clock cycle in each window, for each SM count. |
 | `mma_per_cycle_check.py` | 1 | A check that MMA work per SM per cycle is constant, so MMA speed follows the clock. |
 | `domain_clock_spread.py` | 5 | The clock spread over the 8 domains during a burst. |
