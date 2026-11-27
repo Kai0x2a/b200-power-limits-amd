@@ -43,8 +43,12 @@ Each number in the blog comes from a script in `analysis/`. Most scripts have a 
    ```
 
 4. If a GPU in the node is defective, set `SKIP_BUS=<pci bus id>`.
+   On a board that is not in the clock-domain table of `kernel/common.cuh` (any GPU outside cayenne), the burst and schedule kernels stop.
+   Run set `dom2` on the board first (`analysis/clock_domains.py`), then set `LM_DOMS=A` or `LM_DOMS=B` to the variant that it finds
+   (see Clock domains below). Without Slurm, run `harness/job.sh` with `SLURM_JOB_ID=<tag>` and `SLURM_SUBMIT_DIR=<repository root>`.
 5. Do the analysis. Each script reads the job number of each set from `lmdata.py`. For your own jobs, set `JOB_<SET>` for each set
-   that the script reads (table below). If no file of a set is found, the loader writes a warning.
+   that the script reads (table below). A set can have a comma-separated list of jobs (for example `JOB_GV10=25717,25718`).
+   If no file of a set is found, the loader writes a warning.
 
    ```
    cd analysis && LM_DATA=/scratch/$USER/b200pl/data JOB_P1=<id> JOB_L1=<id> JOB_WA=<id> JOB_E1S=<id> python limits_single_burst.py
@@ -71,6 +75,8 @@ Each number in the blog comes from a script in `analysis/`. Most scripts have a 
    | `cross_domain_throttle.py` | cdx |
    | `ridge*.py` | the ridge and below-ridge sets (see `results/ridge_one.md` and `results/ridge_below.md`) |
    | `blog_figs.py` | t2, s3, l1, wa, q4, qt, ridge_one_a/b, bxmp_one_a/b |
+   | `gemv_after_burst.py` | gv2_smoke, gv10, gv10u, gv10v |
+   | `gemv_smoke.py` | gv_smoke or gv2_smoke (`JOB_GV`, `GV_SET`), and the A/B files `abA*`, `abB*` of the same job |
 
 The data (about 4 GB with the clock traces) is not in this repository.
 Before each launch of the burst kernel, the GPU is idle for 2 s. If 0x4 is set before the launch starts, the analysis does not use that launch.
@@ -94,6 +100,7 @@ Before each launch of the burst kernel, the GPU is idle for 2 s. If 0x4 is set b
 | `light_after_burst.py` | 2 | The speed of light work (FFMA, DRAM-bound copy) after a burst. |
 | `short_bursts.py` | 1, 2 | The clock after bursts of 20-100 ms, FFMA after a burst, and ten 30 ms bursts with idle gaps. |
 | `light_work_vs_clock.py` | 2 | Six kinds of light work after a burst, against the clock ratio. |
+| `gemv_after_burst.py` | 2 | GEMV in HBM (8 GB) and in L2 (32 MB) after a 100 ms burst, in 10 ms windows, and from idle. Figures in `results/fig/gemv/` (`results/gemv_after_burst.md`). |
 | `gemv_smoke.py` | 2 | GEMV light work (V: 8 GB W in HBM, W: 32 MB W in L2) after a burst, and the MMA-loop A/B check of the GEMV commit (`results/gemv_smoke.md`). |
 | `mma_per_cycle_by_sm_count.py` | 1 | MMA work per SM per clock cycle in each window, for each SM count. |
 | `mma_per_cycle_check.py` | 1 | A check that MMA work per SM per cycle is constant, so MMA speed follows the clock. |
@@ -117,6 +124,6 @@ Before each launch of the burst kernel, the GPU is idle for 2 s. If 0x4 is set b
 
 - The 148 SMs are in 8 clock domains of 12 to 20 SMs. MMA on one SM decreases the clock of every SM in its domain (to about 1845 MHz) and of no other SM (about 1965 MHz).
 - The map has two variants: boards `9D`, `C3` (A) and `1B`, `52`, `61`, `D1`, `DF` (B). They are different only in SMs 144-147. `kernel/common.cuh` selects the map from the PCI bus.
-- The node has 8 B200s. The GPU on PCI bus 43 (`00000000:43:00.0`) is broken (all jobs set `SKIP_BUS=00000000:43`), so it has no map. Other boards can have a different map. `common.cuh` stops on an unknown bus.
+- The node has 8 B200s. The GPU on PCI bus 43 (`00000000:43:00.0`) is broken (all jobs set `SKIP_BUS=00000000:43`), so it has no map. Other boards can have a different map. `common.cuh` stops on an unknown bus, unless `LM_DOMS=A|B` selects a table (set it only after a `dom2` run on that board).
 - Results: `results/clock_domains.md` (one SM at a time, job 24646, all 7 boards) and `results/cross_domain_throttle.md` (whole domains, job 24792). Plan: `plans/cross_domain_throttle.md`.
 - `data/clock_domains/README.md` tells how to make the data with the harness (sets `dom2`, `domx`, `cdx`) and how to run the three scripts.

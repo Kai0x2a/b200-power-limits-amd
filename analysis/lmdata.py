@@ -20,6 +20,7 @@ JOBS.update(k='24633', g0='24634', t2='24635', s3='24636', q4='24634')   # ablat
 JOBS.update(qd='24672', qt='24672')   # schedule kernel with shared pools (results/schedule_shared_pools.md)
 JOBS.update(qo='24802', qk='24802', qcs='24801', qn='24803')   # schedule kernel, light co-runner (results/schedule_light_corunner.md)
 JOBS.update(hm='24857', rep='25297')   # HBM clock under the cap (results/hbm_clock.md)
+JOBS.update(gv2_smoke='25723', gv10='25717,25718', gv10u='25736', gv10v='25734')   # GEMV on cayenne (results/gemv_after_burst.md); job lists: comma-separated
 def job(kind): return os.environ.get(f'JOB_{kind.upper()}', JOBS[kind])
 
 
