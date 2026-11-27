@@ -29,7 +29,7 @@ using namespace cap;
 constexpr int NT = 256, BBYTES = 32768, ABYTES = 16384, SMEM_BYTES = 200 * 1024;
 constexpr int MAXPH = 4096, PHS = 5;          // per (SM, phase): batches, batches in first 2 ms, first batch gt, last batch gt, light work units
 constexpr int REC = 3;                        // ring record: gt, clock64, fma count
-enum { K_GAP = 0, K_HEAVY = 1, K_COPY = 2, K_FFMA = 3, K_MED = 4, K_SMEM = 5, K_TMEM = 6, K_L2 = 7, K_CHASE = 8, K_GEMV_L = 9, K_GEMV_S = 10, K_GEMV_TL = 11, K_GEMV_TS = 12 };
+enum { K_GAP = 0, K_HEAVY = 1, K_COPY = 2, K_FFMA = 3, K_MED = 4, K_SMEM = 5, K_TMEM = 6, K_L2 = 7, K_CHASE = 8, K_GEMV_L = 9, K_GEMV_S = 10, K_GEMV_TL = 11, K_GEMV_TS = 12, K_GEMV_LR = 13 };
 constexpr size_t L2BYTES = 32ull << 20;   // L2-hit read set (first 32 MB of the copy source)
 constexpr int GV_ROW = 8192;               // GEMV: one row of W = 4096 bf16 = 8 KB; x (4096 bf16) sits in shared memory at GV_XOFF (48-56 KB, above the MMA tiles)
 constexpr uint32_t GV_XOFF = 49152;
@@ -191,9 +191,12 @@ __global__ void __launch_bounds__(NT, 1) burst_kernel(const __grid_constant__ Pa
           asm volatile("ld.global.cg.v4.u32 {%0,%1,%2,%3}, [%4];" : "=r"(x0), "=r"(x1), "=r"(x2), "=r"(x3) : "l"(src + off)); acc ^= x0 ^ x1 ^ x2 ^ x3; }
         if (acc == 0x9e3779b9u) p.sink[b] = (float)acc;
         it++; cnt += 16ull * 512;
-      } else if (kind == K_GEMV_L || kind == K_GEMV_S) {   // y[row] = W[row,:] . x, one 8 KB row of bf16 W per warp step (16 x 512 B ld.global.cg.v4), x from smem, fp32 FMA, shuffle reduce; cnt = bytes of W read
+      } else if (kind == K_GEMV_L || kind == K_GEMV_S || kind == K_GEMV_LR) {   // y[row] = W[row,:] . x, one 8 KB row of bf16 W per warp step (16 x 512 B ld.global.cg.v4), x from smem, fp32 FMA, shuffle reduce; cnt = bytes of W read
         const u64 rmask = (kind == K_GEMV_L ? CBYTES : L2BYTES) / GV_ROW - 1;   // W = the copy source (8 GB) or its first 32 MB (L2-resident)
-        const uint8_t* wrow = (const uint8_t*)p.csrc + (((u64)gw + it * (u64)gnw) & rmask) * GV_ROW + lane * 16; const uint32_t xb = smem_u32(smem) + GV_XOFF + lane * 16;
+        // V, W: one global row order over all warps. U (K_GEMV_LR): the V loop, but CTA b owns rows b nr .. b nr + nr - 1 (nr = rows / n) and its
+        // 6 light warps walk them in turn, so no CTA reads the rows of another (no L2 hits from convoys of CTAs, as in Y).
+        const u64 nr = (CBYTES / GV_ROW) / (u64)p.n, row = kind == K_GEMV_LR ? (u64)b * nr + ((u64)(w - 2) + it * (u64)(nw / 32)) % nr : (((u64)gw + it * (u64)gnw) & rmask);
+        const uint8_t* wrow = (const uint8_t*)p.csrc + row * GV_ROW + lane * 16; const uint32_t xb = smem_u32(smem) + GV_XOFF + lane * 16;
         uint4 v[16];
 #pragma unroll
         for (int j = 0; j < 16; j++) asm volatile("ld.global.cg.v4.u32 {%0,%1,%2,%3}, [%4];" : "=r"(v[j].x), "=r"(v[j].y), "=r"(v[j].z), "=r"(v[j].w) : "l"(wrow + j * 512));
@@ -303,7 +306,7 @@ template <class T> static std::string jarr(const std::vector<T>& v, const char* 
 // pattern: "G50,H100,G1000" or "G50,500xH1:G9,G100"; ms values may be fractional
 static bool parse_pat(const std::string& s, std::vector<long long>& ends, std::vector<int>& kinds, bool merge = true) {
   ends.clear(); kinds.clear(); long long t = 0;
-  auto add = [&](char k, double ms) { if (ms <= 0) return; t += (long long)(ms * 1e6 + 0.5); ends.push_back(t); kinds.push_back(k == 'H' ? K_HEAVY : k == 'C' ? K_COPY : k == 'F' ? K_FFMA : k == 'M' ? K_MED : k == 'S' ? K_SMEM : k == 'T' ? K_TMEM : k == 'L' ? K_L2 : k == 'P' ? K_CHASE : k == 'V' ? K_GEMV_L : k == 'W' ? K_GEMV_S : k == 'Y' ? K_GEMV_TL : k == 'Z' ? K_GEMV_TS : K_GAP); };
+  auto add = [&](char k, double ms) { if (ms <= 0) return; t += (long long)(ms * 1e6 + 0.5); ends.push_back(t); kinds.push_back(k == 'H' ? K_HEAVY : k == 'C' ? K_COPY : k == 'F' ? K_FFMA : k == 'M' ? K_MED : k == 'S' ? K_SMEM : k == 'T' ? K_TMEM : k == 'L' ? K_L2 : k == 'P' ? K_CHASE : k == 'V' ? K_GEMV_L : k == 'W' ? K_GEMV_S : k == 'Y' ? K_GEMV_TL : k == 'Z' ? K_GEMV_TS : k == 'U' ? K_GEMV_LR : K_GAP); };
   std::stringstream ss(s); std::string tok;
   while (std::getline(ss, tok, ',')) {
     auto x = tok.find('x');
@@ -312,7 +315,7 @@ static bool parse_pat(const std::string& s, std::vector<long long>& ends, std::v
       if (c == std::string::npos) return false;
       const std::string A = body.substr(0, c), B = body.substr(c + 1);
       for (int i = 0; i < k; i++) { add(A[0], atof(A.c_str() + 1)); add(B[0], atof(B.c_str() + 1)); }
-    } else if (!tok.empty() && strchr("HGCFMSTLPVWYZ", tok[0])) add(tok[0], atof(tok.c_str() + 1));
+    } else if (!tok.empty() && strchr("HGCFMSTLPVWYZU", tok[0])) add(tok[0], atof(tok.c_str() + 1));
     else return false;
   }
   if (!merge) return !ends.empty() && (int)ends.size() <= MAXPH;
