@@ -38,6 +38,16 @@ This file tells how the kernels make their load, where the clock probe is, and h
   - `T`: `tcgen05.ld` reads from tensor memory.
   - `L`: `ld.global.cg` reads from a 32 MB set that stays in L2.
   - `P`: a pointer chase. One dependent HBM chain for each warp, over 2 GB.
+  - `V`: GEMV on a bf16 W of 8 GB (the copy source buffer, so HBM-resident and memory-bound). A warp step is one row of W (4096 bf16 = 8 KB): 16 `ld.global.cg.v4` loads, FMA with x (4096 bf16 in shared memory, loaded once), fp32 accumulate, shuffle reduce. The row sums go to a sink. Units are bytes of W read.
+  - `W`: the same GEMV on the first 32 MB of W, which stays in L2. Units are bytes of W read.
+  - `Y`, `Z`: the same GEMV (Y: 8 GB W, Z: 32 MB W) fed by a TMA ring, as in `kernel/ridge`. Lane 0 of warps 2 and 3 (two producers,
+    see `results/ridge_below.md`) issue 16 KB `cp.async.bulk` loads (2 rows) into 8 slots at smem 64-192 KB; warps 4-7 take the rows
+    (x in registers, fp32 FMA, shuffle reduce). Each CTA owns 1/n of W and walks it in order, so no CTA reads the rows of another
+    (`results/gemv_smoke.md`: with one global order the CTAs drift into L2-sharing convoys after 100-300 ms). Y reads at the HBM read rate.
+  - `U`: the loop of V, but CTA b owns 1/n of W (as in Y), and its 6 light warps walk its rows in turn. Thus no CTA reads the rows of
+    another, and no read hits in L2. U is the "old" HBM GEMV of `results/gemv_after_burst.md`: about 4.3-4.6 TB/s, not memory-bound.
+  - x of V/W/Y/Z/U is at smem 48-56 KB (above the MMA tiles; it was at 128 KB before the TMA ring).
+  - W is random nonzero bf16 (|v| in [0.5,1)), filled on the device at setup, and it does not depend on `data=`. `data=` sets only the MMA tiles.
 - Each warp counts its work units. Units per ms give the light-work speed.
 - `hr=none` stops the FFMA chain of the clock probe on all SMs, also on the tracer SMs. The probe still records the clock.
 
@@ -83,6 +93,7 @@ The record times are different on each SM, thus the host puts each interval in a
   - `DOMS_A`: boards `9D`, `C3`. D0 has SMs 142-147.
   - `DOMS_B`: boards `1B`, `52`, `61`, `D1`, `DF`. SMs 144 and 145 are in D3, and SMs 146 and 147 are in D4.
 - `init_dev()` selects the table from the PCI bus. If the bus is not in the list, the program stops with an error.
+  For a board that is not in the list, `LM_DOMS=A|B` selects the table (host code only). Set it only after a `dom2` run on that board.
 - The list has 7 of the 8 GPUs of the node. The GPU on PCI bus 43 is broken and has no map.
 - The JSON row records `dom_variant` and the full map (`doms`).
 - Jobs before set `cdx` used `DOMS_A` on all boards. On variant B boards, do not compare the domain series of new jobs with old jobs.

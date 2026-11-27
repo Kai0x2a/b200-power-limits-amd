@@ -591,6 +591,62 @@ def rep(seed):
     return rounds(it, 8, seed)
 
 
+# gv_smoke: GEMV light work (V = 8 GB bf16 W in HBM, W = 32 MB W in L2) as in s3: rested (B = 0), after a 100 ms urand burst, zero-data control.
+# Light windows 0-20 / 20-50 / 50-100 ms (LX). Plus the plain pattern G50,H100,<x>150.
+def gv_smoke(seed):
+    it = []
+    for x in ('V', 'W'):
+        it.append(f'name=gvs X={x} B=0 n=148 pat=G50,{LX(x)},G200 gap=quiet data=urand')
+        it.append(f'name=gvs X={x} B=100 n=148 pat=G50,H100,{LX(x)},G200 gap=quiet data=urand')
+        it.append(f'name=gvs X={x} B=100 n=148 pat=G50,H100,{LX(x)},G200 gap=quiet data=zero')
+        it.append(f'name=gvp X={x} n=148 pat=G50,H100,{x}150 gap=sparse data=urand')
+        it.append(f'name=gvp X={x} n=148 pat=G50,H100,{x}150 gap=sparse data=zero')
+    return rounds(it, 3, seed)
+
+
+# gv2_smoke: gv_smoke for the ld GEMV (V, W) and the TMA-fed GEMV (Y = 8 GB W in HBM, Z = 32 MB W in L2) in one job,
+# plus a rested 1000 ms row of each (the steady rate).
+def gv2_smoke(seed):
+    it = []
+    for x in ('V', 'W', 'Y', 'Z'):
+        it.append(f'name=gvs X={x} B=0 n=148 pat=G50,{LX(x)},G200 gap=quiet data=urand')
+        it.append(f'name=gvs X={x} B=100 n=148 pat=G50,H100,{LX(x)},G200 gap=quiet data=urand')
+        it.append(f'name=gvs X={x} B=100 n=148 pat=G50,H100,{LX(x)},G200 gap=quiet data=zero')
+        it.append(f'name=gvl X={x} B=0 n=148 pat=G50,{x}1000,G200 gap=quiet data=urand')
+    return rounds(it, 3, seed)
+
+
+# gv10: the TMA-fed GEMVs Y (8 GB W in HBM) and Z (32 MB W in L2) for 200 ms in 20 windows of 10 ms (a throughput time series):
+# rested (B = 0), after a 100 ms burst with urand and zero data; plus the burst with idle after it (name gvi), the clock reference.
+L10 = lambda x: ',G0.001,'.join([f'{x}10'] * 20)
+def gv10(seed):
+    it = []
+    for x in ('Y', 'Z'):
+        it.append(f'name=gv10 X={x} B=0 n=148 pat=G50,{L10(x)},G200 gap=quiet data=urand')
+        for d in ('urand', 'zero'): it.append(f'name=gv10 X={x} B=100 n=148 pat=G50,H100,{L10(x)},G200 gap=quiet data={d}')
+    for d in ('urand', 'zero'): it.append(f'name=gvi X=- B=100 n=148 pat=G50,H100,G400 gap=quiet data={d}')
+    return rounds(it, 4, seed)
+
+
+# gv10v: gv10 for the first GEMV kernel V (8 GB W in HBM, plain loads, 1 row per warp, about 4.8 TB/s: not memory-bound),
+# the "unoptimized HBM GEMV" comparison for the blog. Same rows as gv10, plus the idle reference gvi.
+def gv10v(seed):
+    it = [f'name=gv10 X=V B=0 n=148 pat=G50,{L10("V")},G200 gap=quiet data=urand']
+    for d in ('urand', 'zero'): it.append(f'name=gv10 X=V B=100 n=148 pat=G50,H100,{L10("V")},G200 gap=quiet data={d}')
+    for d in ('urand', 'zero'): it.append(f'name=gvi X=- B=100 n=148 pat=G50,H100,G400 gap=quiet data={d}')
+    return rounds(it, 6, seed)
+
+
+# gv10u: the old plain-load GEMV loop with per-CTA rows (phase U: CTA b owns 1/n of the 8 GB W, as Y does), so no read hits in L2
+# from other CTAs. Rows: the gv10 rows for U, the idle reference gvi, and the rested rows of gv2_smoke (gvs B=0 100 ms, gvl 1000 ms).
+def gv10u(seed):
+    it = [f'name=gv10 X=U B=0 n=148 pat=G50,{L10("U")},G200 gap=quiet data=urand']
+    for d in ('urand', 'zero'): it.append(f'name=gv10 X=U B=100 n=148 pat=G50,H100,{L10("U")},G200 gap=quiet data={d}')
+    for d in ('urand', 'zero'): it.append(f'name=gvi X=- B=100 n=148 pat=G50,H100,G400 gap=quiet data={d}')
+    it.append(f'name=gvs X=U B=0 n=148 pat=G50,{LX("U")},G200 gap=quiet data=urand')
+    it.append('name=gvl X=U B=0 n=148 pat=G50,U1000,G200 gap=quiet data=urand')
+    return rounds(it, 6, seed)
+
 def ridge_one_a(seed): return rounds(_ro(), 1, seed)
 def ridge_one_b(seed): return rounds(_ro(), 1, seed + 1000)
 def bxmp_one_a(seed): return rounds(_bo(), 1, seed)
@@ -613,7 +669,7 @@ SETS = {'p1': (p1, 10), 'p2': (p2, 20), 'p3': (p3, 30), 'l1': (l1, 40), 'l3': (l
         'bxmp_smoke': (bxmp_smoke, 750), 'bxmp': (bxmp, 760), 'bxmp_ref': (bxmp_ref, 770),
         'bxmp_ridge_smoke': (bxmp_ridge_smoke, 775), 'bxmp_ridge': (bxmp_ridge, 780), 'below_ridgeref': (below_ridgeref, 790),
         'bxmp_rrza': (bxmp_rrza, 800), 'below_rrza': (below_rrza, 800), 'bxmp_rrzb': (bxmp_rrzb, 800), 'below_rrzb': (below_rrzb, 800),
-        'ridge_one_a': (ridge_one_a, 810), 'ridge_one_b': (ridge_one_b, 810), 'bxmp_one_a': (bxmp_one_a, 820), 'bxmp_one_b': (bxmp_one_b, 820), 'rep': (rep, 830)}
+        'ridge_one_a': (ridge_one_a, 810), 'ridge_one_b': (ridge_one_b, 810), 'bxmp_one_a': (bxmp_one_a, 820), 'bxmp_one_b': (bxmp_one_b, 820), 'rep': (rep, 830), 'gv_smoke': (gv_smoke, 840), 'gv2_smoke': (gv2_smoke, 850), 'gv10': (gv10, 860), 'gv10v': (gv10v, 870), 'gv10u': (gv10u, 880)}
 
 if __name__ == '__main__':
     os.makedirs(D, exist_ok=True)

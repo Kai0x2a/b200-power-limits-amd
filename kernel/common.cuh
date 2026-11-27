@@ -165,8 +165,11 @@ inline Dev init_dev() {
     std::string b(D.bus); const size_t c = b.find(':'); std::string id = c == std::string::npos ? "" : b.substr(c + 1, 2);
     for (auto& ch : id) ch = (char)toupper(ch);
     static const std::set<std::string> VA = {"9D", "C3"}, VB = {"1B", "52", "61", "D1", "DF"};
+    // LM_DOMS=A|B selects the table for a board that is not in VA/VB (host only; set it only after a dom2 run on that board).
+    const char* ov = getenv("LM_DOMS");
     if (VA.count(id)) D.variant = 'A'; else if (VB.count(id)) D.variant = 'B';
-    else { fprintf(stderr, "unknown board bus=%s: no clock-domain map (add it to DOMS_A/DOMS_B in common.cuh)\n", D.bus); exit(1); }
+    else if (ov && (ov[0] == 'A' || ov[0] == 'B') && !ov[1]) { D.variant = ov[0]; fprintf(stderr, "# bus=%s not in the table: LM_DOMS=%s\n", D.bus, ov); }
+    else { fprintf(stderr, "unknown board bus=%s: no clock-domain map (add it to DOMS_A/DOMS_B in common.cuh, or set LM_DOMS=A|B)\n", D.bus); exit(1); }
   }
   D.doms = D.variant == 'A' ? DOMS_A : DOMS_B;
   D.dom_of.assign(256, -1); for (size_t d = 0; d < D.doms.size(); d++) for (int x : D.doms[d]) D.dom_of[x] = (int)d;
