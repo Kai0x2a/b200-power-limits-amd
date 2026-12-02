@@ -21,6 +21,8 @@ JOBS.update(qd='24672', qt='24672')   # schedule kernel with shared pools (resul
 JOBS.update(qo='24802', qk='24802', qcs='24801', qn='24803')   # schedule kernel, light co-runner (results/schedule_light_corunner.md)
 JOBS.update(hm='24857', rep='25297')   # HBM clock under the cap (results/hbm_clock.md)
 JOBS.update(gv2_smoke='25723', gv10='25717,25718', gv10u='25736', gv10v='25734')   # GEMV on cayenne (results/gemv_after_burst.md); job lists: comma-separated
+JOBS.update({'qgs': '25762', 'qgabA': '25766', 'qgabB': '25766', 'qgo': '25766', 'qgy': '25766', 'qgk': '25766', 'qgt': '25766'})   # GEMV schedule tests (results/schedule_gemv.md)
+JOBS.update(qrs='25987', qrk='25994', qrt='25994')   # GEMV reuse sweep (plans/gemv_reuse_sweep.md); 25985: first try, reuse rows slowed by 64-bit divisions in the producer
 def job(kind): return os.environ.get(f'JOB_{kind.upper()}', JOBS[kind])
 
 
